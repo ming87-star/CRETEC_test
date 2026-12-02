@@ -46,7 +46,10 @@ export function newProject() {
       keyColor: null,        /* 그중 작성자가 고른 하나 */
       preset: 'catalog',
       specRows: [],          /* [{ label, value, grade }] — 가격 줄은 들어올 수 없다 */
-      sections: []
+      sections: [],
+      /* 맨 아래 "기획 : OOO, 서민규 (26.11월 / 26.12월 수정)". OOO 는 input.planner.
+       * made 는 초안을 만든 달로 한 번 정해진다. 다음 달에 고치면 revised 를 켜고 revisedAt 이 그 달. */
+      credit: { partner: '서민규', made: '', revised: false, revisedAt: '' }
     },
     width: 860
   };

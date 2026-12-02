@@ -1461,11 +1461,20 @@ export function createObjects(api) {
     if (slot) html += api.slotPanel(s.i, o.bind, o);
 
     if (!many && o.type === 'block' && o.part === 'credit') {
+      const c = api.creditOf();
       html += `
       <h3>기획 표시</h3>
       <label class="ins-row"><span>기획자</span>
         <input type="text" class="txt-in" data-planner="1" value="${esc(P.input.planner || '')}" placeholder="OOO"></label>
-      <p class="note">“기획 : 이름, 서민규 (연.월)” — 서민규는 고정, 연.월은 저장하는 달로 바뀝니다.</p>`;
+      <label class="ins-row"><span>함께</span>
+        <input type="text" class="txt-in" data-credit="partner" value="${esc(c.partner ?? '')}" placeholder="비우면 빠집니다"></label>
+      <label class="ins-row"><span>최초 기획월</span>
+        <input type="text" class="txt-in" data-credit="made" value="${esc(c.made || '')}" placeholder="26.11월"></label>
+      <label class="ins-row"><span>추가 수정</span>
+        <input type="checkbox" data-credit-rev="1"${c.revised ? ' checked' : ''}></label>
+      <label class="ins-row"><span>수정월</span>
+        <input type="text" class="txt-in" data-credit="revisedAt" value="${esc(c.revisedAt || '')}" placeholder="26.12월"${c.revised ? '' : ' disabled'}></label>
+      <p class="note">예전에 만든 페이지를 고칠 때 <b>추가 수정</b>을 켜면 “(26.11월 / 26.12월 수정)” 처럼 나옵니다. 1단계의 같은 칸과 함께 바뀝니다.</p>`;
     }
     if (!many && o.type === 'image' && !o.bind) {
       html += `
@@ -1750,6 +1759,17 @@ export function createObjects(api) {
       if (t.dataset.op && t.tagName === 'SELECT') { setProp(t.dataset.op, t.value); return true; }
       if (t.dataset.planner) {
         api.setPlanner(t.value.trim());
+        const s = cur();
+        if (s) redraw(s.i, selected());
+        return true;
+      }
+      /* 기획 표시 — 함께 · 최초 기획월 · 추가 수정 · 수정월 */
+      if (t.dataset.credit || t.dataset.creditRev) {
+        const patch = t.dataset.creditRev ? { revised: t.checked } : { [t.dataset.credit]: t.value };
+        api.setCredit(patch);
+        const box = t.closest('.ins, [data-el="inspector"]') || document;
+        const at = box.querySelector('[data-credit="revisedAt"]');
+        if (at && t.dataset.creditRev) { at.disabled = !t.checked; at.value = api.creditOf().revisedAt || ''; }
         const s = cur();
         if (s) redraw(s.i, selected());
         return true;

@@ -10,7 +10,7 @@
  */
 
 import { PRESETS, PRESET_KEYS, FONT_CHOICES, fontsUrl } from '/src/presets.js';
-import { renderPage, darkBg } from '/src/render.js';
+import { renderPage, darkBg, yearMonth, normMonth, creditText } from '/src/render.js';
 import { SECTION_TYPES, GRADES } from '/src/sections.js';
 import { measureLogoFile, productColorFromFiles } from '/src/brand.js';
 import { listBrands, loadBrand, saveBrand } from '/src/brandlib.js';
@@ -166,7 +166,44 @@ function setPlanner(v) {
   P.input.planner = v;
   try { localStorage.setItem('planner', v); } catch { /* 저장소가 막힌 환경 */ }
 }
-q('planner').addEventListener('input', (e) => setPlanner(e.target.value.trim()));
+q('planner').addEventListener('input', (e) => { setPlanner(e.target.value.trim()); paintCredit(); if (P.step >= 3) paintSheet(); });
+
+/* ---------- 기획 표시 (맨 아래 한 줄) ----------
+   "기획 : OOO, 서민규 (26.11월)" — 다 고칠 수 있다. 최초 기획월은 초안을 만든 달로 저장돼 다음 달에도 그대로이고,
+   예전에 만든 페이지를 고칠 때 "추가 수정"을 켜면 "(26.11월 / 26.12월 수정)" 이 된다. */
+const creditOf = () => {
+  if (!P.draft.credit) P.draft.credit = newProject().draft.credit;
+  return P.draft.credit;
+};
+function setCredit(patch) {
+  const c = creditOf();
+  Object.assign(c, patch);
+  if (patch.revised && !String(c.revisedAt || '').trim()) c.revisedAt = yearMonth();
+  if ('made' in patch) c.made = normMonth(c.made);
+  if ('revisedAt' in patch) c.revisedAt = normMonth(c.revisedAt);
+  paintCredit();
+  /* 3단계에서는 편집기가 그 개체만 다시 그린다 — 페이지 전체를 다시 그리면 패널이 새로 만들어져 치던 칸에서 커서가 빠진다 */
+  if (P.step === 4) paintSheet();
+  scheduleAutosave(P);
+}
+function paintCredit() {
+  const c = creditOf();
+  const set = (el, v) => { if (document.activeElement !== q(el)) q(el).value = v; };
+  set('creditPartner', c.partner ?? '');
+  set('creditMade', c.made || '');
+  q('creditMade').placeholder = yearMonth();
+  q('creditRev').checked = !!c.revised;
+  set('creditRevAt', c.revisedAt || '');
+  q('creditRevAt').disabled = !c.revised;
+  q('creditRevAt').placeholder = yearMonth();
+  q('creditPrev').innerHTML = `페이지 맨 아래: <b>${esc(creditText(P.input.planner, c))}</b>`;
+}
+q('creditPartner').addEventListener('input', (e) => setCredit({ partner: e.target.value }));
+q('creditMade').addEventListener('change', (e) => setCredit({ made: e.target.value }));
+q('creditRev').addEventListener('change', (e) => setCredit({ revised: e.target.checked }));
+q('creditRevAt').addEventListener('change', (e) => setCredit({ revisedAt: e.target.value }));
+/* 최초 기획월은 초안을 처음 만들 때 한 번 정한다 */
+const stampCredit = () => { const c = creditOf(); if (!String(c.made || '').trim()) { c.made = yearMonth(); paintCredit(); } };
 q('prodCode').addEventListener('input', (e) => { P.input.code = e.target.value; paintInput(); });
 
 q('brandName').addEventListener('change', (e) => {
@@ -707,6 +744,7 @@ function setBusy(on, text) {
 
 async function makeDraft({ fresh = false } = {}) {
   await aiReady;
+  stampCredit();
   P.draft.error = '';
   P.draft.sections = [];
   paintDraft();
@@ -1011,7 +1049,8 @@ function docProduct() {
     model: P.input.name,
     code: P.input.code,
     logo: P.input.logo,
-    planner: P.input.planner
+    planner: P.input.planner,
+    credit: creditOf()
   };
 }
 
@@ -1023,6 +1062,7 @@ const CREDIT_GAP = 10;
 function ensureCredit() {
   const a = P.draft.sections;
   if (!a.length) return;
+  stampCredit();
   const notice = a.find((s) => s.type === 'aiNotice');
   const oldIdx = a.findIndex((s) => s.type === 'credit');
   if (!notice) {
@@ -1037,7 +1077,7 @@ function ensureCredit() {
   /* 예전 섹션에서 옮겨 온 개체가 있으면 그 크기·가로 위치를, 없으면 오른쪽 아래 기본 자리 */
   const from = old && old.free ? (old.objects || []).find((o) => o.type === 'block' && o.part === 'credit') : null;
   const W = P.width || 860;
-  const w = from ? from.w : 420;
+  const w = from ? from.w : W - 72;
   const h = from ? from.h : 20;
   const hNow = notice.h || 48;
   objs.push({
@@ -1198,7 +1238,9 @@ const editor = createEditor({
   ensureFonts,
   renderCtx,
   canProxy: CAN_EXPORT,
-  setPlanner: (v) => { setPlanner(v); q('planner').value = v; }
+  setPlanner: (v) => { setPlanner(v); q('planner').value = v; paintCredit(); },
+  setCredit,
+  creditOf
 });
 
 document.addEventListener('keydown', (e) => { if (P.step === 3) editor.onKey(e); });
@@ -1416,6 +1458,8 @@ function restore(snap) {
   q('featText').value = P.input.featText || '';
   q('planner').value = P.input.planner || '';
   setPlanner(P.input.planner || '');
+  P.draft.credit = { ...fresh.draft.credit, ...((p.draft || {}).credit || {}) };
+  paintCredit();
   editor.reset();
   paintCatalog();
   paintInput();
@@ -1534,6 +1578,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) autos
 window.addEventListener('pagehide', () => autosave(P));
 
 /* ================= 시작 ================= */
+paintCredit();
 paintBrandList();
 paintCatalog();
 paintInput();

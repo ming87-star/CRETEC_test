@@ -199,8 +199,8 @@ const PARTS = {
         <div class="a"><b>A.</b> ${esc(i.a)}</div>`).join('')}
     </div>`,
   credit: (d, p) => {
-    const who = String(p.planner ?? d.planner ?? '').trim();
-    return `<p class="credit-line"><b>기획 :</b> ${esc(who || 'OOO')}, ${FIXED_PLANNER} (${yearMonth()})</p>`;
+    const c = creditParts(p.planner ?? d.planner, p.credit || d.credit);
+    return `<p class="credit-line"><b>기획 :</b> ${esc(c.names)} (${esc(c.when)})</p>`;
   },
   marks: (d) => `
     <ul class="marks">
@@ -225,12 +225,39 @@ function specVariants(v) {
     </table>`;
 }
 
-/* "26.10월" — 지금 연도 두 자리와 월. 그릴 때마다 지금 날짜를 쓴다(내보내는 달). */
+/* "26.10월" — 연도 두 자리와 월. */
 export function yearMonth(d = new Date()) {
   return `${String(d.getFullYear()).slice(2)}.${String(d.getMonth() + 1).padStart(2, '0')}월`;
 }
-/* 기획자 표시. 서민규는 고정이고 앞 사람은 1단계에서 적는다. 비어 있으면 OOO. */
+/* 기획 표시의 기본 공동 기획자. 지울 수도, 바꿀 수도 있다. */
 export const FIXED_PLANNER = '서민규';
+
+/* 사람이 친 달을 "26.12월" 꼴로 — "2026.12", "26-12", "26/12월" 모두. 꼴을 모르면 친 그대로. */
+export function normMonth(v) {
+  const t = String(v || '').trim();
+  const m = /^(?:20)?(\d{2})\s*[.\-/년]\s*(\d{1,2})\s*월?$/.exec(t);
+  return m ? `${m[1]}.${m[2].padStart(2, '0')}월` : t;
+}
+
+/*
+ * 기획 표시 한 줄의 글.
+ *   기획 : OOO, 서민규 (26.11월)
+ *   기획 : OOO, 서민규 (26.11월 / 26.12월 수정)     ← 추가 수정
+ * credit = { partner, made, revised, revisedAt } — 문서에 저장된다. 최초 기획월(made)은 초안을 만든 달로
+ * 한 번 정해지고 그 뒤로 바뀌지 않는다. 비어 있으면 지금 달.
+ */
+export function creditParts(planner, credit = {}) {
+  const c = credit || {};
+  const who = String(planner || '').trim() || 'OOO';
+  const partner = c.partner === undefined || c.partner === null ? FIXED_PLANNER : String(c.partner).trim();
+  const made = normMonth(c.made) || yearMonth();
+  const rev = c.revised ? ` / ${normMonth(c.revisedAt) || yearMonth()} 수정` : '';
+  return { names: partner ? `${who}, ${partner}` : who, when: `${made}${rev}` };
+}
+export const creditText = (planner, credit) => {
+  const c = creditParts(planner, credit);
+  return `기획 : ${c.names} (${c.when})`;
+};
 
 /* 포인트 머리(번호) */
 const ptHead = (d) => `
@@ -412,9 +439,9 @@ const R = {
   spacer: () => '<div class="sp"></div>',
 
   /* 맨 끝 띠 — AI 고지와 기획 표시를 한 섹션에. 따로 두면 기획 표시 섹션만 한 줄짜리로 남는다. */
-  aiNotice: (d) => `<p class="ai-note"${ed('text', d)}>* ${esc(d.text)}</p>${PARTS.credit(d, { planner: d.planner })}`,
+  aiNotice: (d) => `<p class="ai-note"${ed('text', d)}>* ${esc(d.text)}</p>${PARTS.credit(d, { planner: d.planner, credit: d.credit })}`,
 
-  credit: (d) => PARTS.credit(d, { planner: d.planner })
+  credit: (d) => PARTS.credit(d, { planner: d.planner, credit: d.credit })
 };
 
 /* 판형마다 고를 수 있는 배치. 첫 번째가 기본이다. */
@@ -653,7 +680,7 @@ export function renderSections(doc) {
     /* 히어로와 FAQ 는 제품 정보를 함께 쓴다 */
     const data = s.type === 'hero' ? { ...s.data, mark: p.brandMark, logo: p.logo }
                : s.type === 'faq' ? { ...s.data, model: `${p.brand} ${p.model}` }
-               : s.type === 'credit' || s.type === 'aiNotice' ? { ...s.data, planner: p.planner }
+               : s.type === 'credit' || s.type === 'aiNotice' ? { ...s.data, planner: p.planner, credit: p.credit }
                : s.data;
     const css = sectionCss(s);
     const lay = s.data && LAYOUTS[s.type] && LAYOUTS[s.type].some(([v]) => v && v === s.data.layout)

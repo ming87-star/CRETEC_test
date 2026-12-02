@@ -1173,6 +1173,8 @@ export function createEditor(ctx) {
     /* 섹션 i 에 아이콘 자리가 둘 이상인가 — 붙여넣기를 어디로 보낼지 정할 때 */
     iconCount: (i) => iconSlotsOf(i).length,
     setPlanner: ctx.setPlanner,
+    setCredit: ctx.setCredit,
+    creditOf: ctx.creditOf,
     copyPrompt: async (path, btn) => {
       const hit = slotAt(path);
       if (!hit) return;
