@@ -162,6 +162,39 @@
           <p class="note">여기서 대표색 후보 4개를 뽑습니다. 사진 위의 × 로 뺄 수 있습니다.</p>
         </div>
 
+        <div class="fieldset">
+          <h2>레퍼런스 가져오기 <span class="count">선택</span></h2>
+          <div class="ref-tabs" role="tablist">
+            <button type="button" class="ref-tab on" data-ref-tab="image">유사상품 상세페이지 이미지 첨부</button>
+            <button type="button" class="ref-tab" data-ref-tab="file">이전 자사 작업 파일 가져오기</button>
+          </div>
+          <div class="ref-pane" data-el="refImagePane">
+            <div class="shotgrid ref" data-el="refThumbs"></div>
+            <label class="drop" data-el="refDrop">
+              <input type="file" accept="image/*" multiple data-el="refFile" hidden>
+              <span class="drop-hint">상세페이지 전체 캡처 — 끌어다 놓거나 눌러서 고르세요. 여러 장이면 위에서 아래 순서로</span>
+            </label>
+            <div class="readbar">
+              <button type="button" class="btn" data-el="refRead" disabled>구성 읽기</button>
+              <span class="read-state" data-el="refState"></span>
+            </div>
+          </div>
+          <div class="ref-pane" data-el="refFilePane" hidden>
+            <label class="drop" data-el="refFileDrop">
+              <input type="file" accept=".json,application/json" data-el="refJson" hidden>
+              <span class="drop-hint">상세페이지 생성기에서 저장한 작업 파일(.json) — 끌어다 놓거나 눌러서 고르세요</span>
+            </label>
+            <span class="read-state" data-el="refFileState"></span>
+          </div>
+          <div class="ref-out" data-el="refOut" hidden>
+            <h3 class="sub first">가져온 구성 <span class="count" data-el="refCount"></span></h3>
+            <ol class="ref-list" data-el="refList"></ol>
+            <p class="note" data-el="refExtras"></p>
+            <div class="rowbtns"><button type="button" class="btn mini" data-el="refClear">레퍼런스 지우기</button></div>
+          </div>
+          <p class="note">구성(섹션 순서 · 배치 · 항목 수 · 사용 방법 단계)만 가져옵니다. <b>글 · 사진 · 숫자는 가져오지 않고</b>, 기획은 이 제품의 사실로만 새로 씁니다. 첨부한 캡처는 구성을 읽는 데만 쓰고 작업 파일에 남기지 않습니다.</p>
+        </div>
+
         <p class="note alert" data-el="inputMissing"></p>
       </div>
     </div>
@@ -235,6 +268,7 @@
         <option value="textBlock">제목 + 글</option>
         <option value="imageBlock">사진</option>
         <option value="photoText">사진 위 글</option>
+        <option value="howto">사용 · 조립 방법</option>
         <option value="spacer">여백</option>
       </select>
       <span class="sep"></span>

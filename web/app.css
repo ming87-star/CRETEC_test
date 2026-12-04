@@ -550,3 +550,19 @@ label.btn{display:inline-block;cursor:pointer}
 .ins-row input.num{width:84px;flex:0 0 84px;border:1px solid var(--line);border-radius:5px;padding:5px 6px;font:12px var(--mono);background:#fff}
 .ins-row.chk{gap:6px;font-size:11.5px;color:var(--ink-2);cursor:pointer}
 .ins-row input.txt-in{flex:1;min-width:0;border:1px solid var(--line);border-radius:5px;padding:5px 7px;font-size:12px;background:#fff}
+
+/* 레퍼런스 가져오기 */
+.ref-tabs{display:flex;gap:6px;margin:4px 0 10px;flex-wrap:wrap}
+.ref-tab{flex:1 1 auto;border:1px solid var(--line,#ddd);background:#fff;border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;cursor:pointer;color:inherit}
+.ref-tab.on{border-color:var(--ink,#222);background:var(--ink,#222);color:#fff}
+.shotgrid.ref .thumb img{object-fit:cover;object-position:top}
+.ref-list{margin:6px 0 0;padding-left:22px;font-size:13px}
+.ref-list li{padding:5px 0;border-bottom:1px dashed var(--line,#e5e5e5)}
+.ref-list li .ref-row{display:flex;gap:8px;align-items:center}
+.ref-list li b{flex:0 0 auto}
+.ref-list li .ref-meta{flex:1 1 auto;color:#777;font-size:12px}
+.ref-list li .ref-btns{flex:0 0 auto;display:flex;gap:2px}
+.ref-list li .ref-btns button{border:0;background:none;cursor:pointer;color:#888;font-size:14px;padding:0 4px}
+.ref-list li .ref-btns button:disabled{opacity:.3;cursor:default}
+.ref-list li .ref-steps{margin-top:4px;width:100%}
+.ref-list li.howto{background:#fbf7ee}

@@ -12,7 +12,7 @@
 
 import {
   buildExtractPrompt, parseExtract, buildPlanPrompt, parsePlan, buildFacts, parseJsonLoose,
-  buildSearchPrompt, parseSearch
+  buildSearchPrompt, parseSearch, buildReferencePrompt, parseReference
 } from './plan.js';
 
 /* ---------------- 이미지 ---------------- */
@@ -211,6 +211,49 @@ export async function searchFeatures(t, { brand, name, code, known = [], signal 
 export async function planPage(t, input, { signal, fresh = false } = {}) {
   const facts = buildFacts(input);
   const product = { brand: input.brand, name: input.name, code: input.code };
-  const raw = await t.json(buildPlanPrompt(product, facts), { tier: 'complex', signal, fresh });
+  const raw = await t.json(buildPlanPrompt(product, facts, input.reference), { tier: 'complex', signal, fresh });
   return { ...parsePlan(raw, facts, product), facts };
+}
+
+/* 레퍼런스 상세페이지 — 긴 이미지를 폭 640 정도로 줄여 띠로 자른다.
+ * 구성만 보면 되니 글자가 읽힐 만큼 크지 않아도 된다(오히려 문장을 옮기지 않게 된다). */
+const REF_W = 640;
+const REF_STRIP = 1600;
+
+export async function referenceStrips(dataUrl) {
+  const im = await loadImg(dataUrl);
+  const scale = Math.min(1, REF_W / im.naturalWidth);
+  const W = Math.round(im.naturalWidth * scale);
+  const H = Math.round(im.naturalHeight * scale);
+  const out = [];
+  for (let y = 0; y < H; y += REF_STRIP) {
+    const h = Math.min(REF_STRIP, H - y);
+    if (h < 40 && out.length) break; /* 끝에 남은 몇 줄은 버린다 */
+    const cv = document.createElement('canvas');
+    cv.width = W;
+    cv.height = h;
+    cv.getContext('2d').drawImage(im, 0, y / scale, im.naturalWidth, h / scale, 0, 0, W, h);
+    out.push(cv.toDataURL('image/jpeg', 0.8));
+  }
+  return out;
+}
+
+/* 여러 장(위에서 아래 순서)을 띠로 잘라 묶음마다 묻고 합친다 */
+export async function readReference(t, { images, signal, onProgress } = {}) {
+  if (!t.canImages) throw Object.assign(new Error('이미지를 보낼 수 없습니다'), { code: 'images_unavailable' });
+  let strips = [];
+  for (const url of images) strips = strips.concat(await referenceStrips(url));
+  if (!strips.length) throw new Error('이미지가 없습니다');
+  strips = strips.slice(0, 40); /* 아주 긴 페이지도 40조각(약 25,000px)까지 */
+  const per = Math.max(1, Math.min(4, t.maxImages || 4));
+  const parts = Math.ceil(strips.length / per);
+  const raws = [];
+  for (let i = 0; i < parts; i++) {
+    if (signal && signal.aborted) throw Object.assign(new Error('취소'), { code: 'cancelled' });
+    onProgress && onProgress(i + 1, parts);
+    raws.push(await t.json(buildReferencePrompt({ part: i + 1, parts }), {
+      images: strips.slice(i * per, (i + 1) * per), tier: 'complex', signal
+    }));
+  }
+  return parseReference(raws);
 }

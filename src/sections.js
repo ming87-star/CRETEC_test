@@ -28,6 +28,7 @@ export const SECTION_TYPES = {
   compare:       { label: '비교',          shots: 2 },
   cert:          { label: '인증 · 시험성적', shots: 0 },
   usecase:       { label: '사용 장면',     shots: 3 },
+  howto:         { label: '사용 · 조립 방법', shots: 4 },
   recommend:     { label: '추천',          shots: 1 },
   spec:          { label: '제품 사양',     shots: 1 },
   care:          { label: '사용 · 관리 안내', shots: 0 },

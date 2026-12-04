@@ -388,6 +388,19 @@ const R = {
         </li>`).join('')}
     </ul>`,
 
+  /* 사용 · 조립 방법 — 번호 단계마다 사진 한 장과 짧은 설명. 4개까지 두 칸, 그보다 많으면 세 칸 */
+  howto: (d) => `
+    <h2${ed('headline', d)}>${lines(d.headline)}</h2>
+    <ol class="how${(d.items || []).length > 4 ? ' many' : ''}">
+      ${(d.items || []).map((i, n) => `
+        <li>
+          ${pic(i.image, 'wide')}
+          <div class="how-st"><b class="how-no">${n + 1}</b>
+            <div><h4${ed(`items.${n}.title`, d)}>${esc(i.title)}</h4>
+            <p class="soft small"${ed(`items.${n}.desc`, d)}>${esc(i.desc)}</p></div></div>
+        </li>`).join('')}
+    </ol>`,
+
   recommend: (d) => d.layout === 'overlay' ? `
     <div class="rc-top">
       ${pic(d.image, 'fill')}
@@ -932,6 +945,13 @@ ${darkBg(t.bg) ? '.ico img{mix-blend-mode:screen}' : ''}
 
 /* 사용 장면 */
 .uses{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+.how{list-style:none;padding:0;margin:16px 0 0;display:grid;grid-template-columns:repeat(2,1fr);gap:18px 14px}
+.how.many{grid-template-columns:repeat(3,1fr)}
+.how .pic.wide{aspect-ratio:4/3;margin-top:0}
+.how-st{display:flex;gap:10px;align-items:flex-start;margin-top:10px}
+.how-no{flex:0 0 auto;display:block;width:26px;height:26px;border-radius:50%;background:var(--key);color:var(--on-key);font-size:13px;text-align:center;line-height:26px}
+.how h4{margin:2px 0 0}
+.how p{margin:4px 0 0}
 .uses h4{margin-top:8px}
 
 /* 추천 */

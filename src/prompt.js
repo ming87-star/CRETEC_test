@@ -419,13 +419,16 @@ export function buildPrompt(slot, product = {}, layout = {}) {
   const accent = colorWords(product.keyColor);
   const msg = String(layout.message || '').replace(/\s*\n\s*/g, ' ').trim();
 
+  /* 사용 · 조립 방법은 단계 사진끼리 이어져 보여야 한다 — 장소를 돌려 쓰지 않고 같은 작업대 · 같은 각도로 */
+  const howto = layout.section === 'howto';
   const scene = [
+    howto ? '사용 방법의 한 단계다. 손이 제품을 다루는 그 동작 하나만 또렷하게 보여 준다. 다른 단계 사진과 같은 작업대 · 같은 배경 · 같은 각도 · 같은 빛으로 찍어 이어지게 한다.' : null,
     slot?.scene ? `연출: ${slot.scene}` : null,
     msg && !noProduct ? `이 사진이 보여 줄 메시지: “${msg}”. 글자로 쓰지 말고 장면으로 보여 준다.` : null,
     msg && noProduct ? `이 위에 “${msg}” 라는 글이 올라간다. 그 상황과 분위기를 장면과 빛으로 만든다.` : null,
     /* 기획이 장면을 정했으면 그 장면이 장소까지 말한다 — 돌려 쓰는 장소와 부딪히지 않게 뺀다 */
-    slot?.scene ? null : `${st ? '세트' : '장소'}: ${place}.`,
-    angle ? `구도: ${angle}.` : null,
+    slot?.scene ? null : howto ? '장소: 밝은 회색 작업대 위, 군더더기 없는 배경. 위에서 비스듬히 내려다보는 시점.' : `${st ? '세트' : '장소'}: ${place}.`,
+    angle && !howto ? `구도: ${angle}.` : null,
     st ? '이 페이지의 다른 스튜디오 컷과 바닥·빛·톤이 겹치지 않게 위 세트 그대로 만든다.' : null
   ].filter(Boolean).join('\n');
 

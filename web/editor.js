@@ -632,7 +632,11 @@ export function createEditor(ctx) {
         data: { image: SLOT('사진', 'product'), caption: '설명을 입력하세요' } }),
       spacer: () => ({ type, grade: 'author', basis: [], flags: [], data: {}, style: { minH: 120 } }),
       photoText: () => ({ type, grade: 'author', basis: [], flags: [],
-        data: { image: SLOT('배경 사진', 'background'), headline: '제목을 입력하세요', body: '내용을 입력하세요.', layout: 'overlay' } })
+        data: { image: SLOT('배경 사진', 'background'), headline: '제목을 입력하세요', body: '내용을 입력하세요.', layout: 'overlay' } }),
+      /* 사용 · 조립 방법 — 네 단계로 시작한다. 순서는 자사 매뉴얼대로 고친다 */
+      howto: () => ({ type, grade: 'author', basis: [], flags: [],
+        data: { headline: '이렇게\n사용하세요', items: [1, 2, 3, 4].map((n) =>
+          ({ title: `${n}단계`, desc: '이 단계에서 하는 동작을 적어 주세요.', image: SLOT(`사용 방법 ${n}`, 'usecase') })) } })
     }[type];
     if (!mk) return;
 

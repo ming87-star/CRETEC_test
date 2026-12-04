@@ -201,6 +201,9 @@ export function buildFromPlan(input, plan, specRows = []) {
       const cut = data.cut;
       delete data.cut;
       data.image = SLOT('포인트 컷', cut, scene ? { scene } : {});
+    } else if (ps.type === 'howto') {
+      data.items = data.items.map(({ scene: sc, ...it }, i) =>
+        ({ ...it, image: SLOT(`사용 방법 ${i + 1}`, 'usecase', sc ? { scene: sc } : {}) }));
     } else if (ps.type === 'usecase') {
       data.items = data.items.map(({ scene: sc, ...it }, i) =>
         ({ ...it, image: SLOT(`사용 장면 ${i + 1}`, 'usecase', sc ? { scene: sc } : {}) }));
@@ -228,10 +231,30 @@ export function buildFromPlan(input, plan, specRows = []) {
     s.data.no = ++n;
     s.data.image = { ...s.data.image, label: `포인트 ${n} 컷` };
   }
+  applyBlueprint(sections, input.reference);
   applyRhythm(sections);
 
   sections.push(specSection(input, rows));
   sections.push(aiNotice()); /* 기획 표시도 이 섹션 안에 그린다 */
+  return sections;
+}
+
+/* 레퍼런스의 배치(사진 위 글인지)를 같은 종류 섹션에 순서대로 옮긴다.
+ * 판형에 그 배치가 있을 때만 — 없는 배치를 억지로 넣지 않는다. */
+const OVERLAY_OK = ['problem', 'coreSolution', 'point', 'usecase', 'recommend'];
+export function applyBlueprint(sections, blueprint) {
+  const bp = (blueprint && Array.isArray(blueprint.sections)) ? blueprint.sections : [];
+  if (!bp.length) return sections;
+  const used = new Set();
+  for (const s of sections) {
+    const j = bp.findIndex((e, k) => !used.has(k) && e.type === s.type);
+    if (j < 0) continue;
+    used.add(j);
+    const e = bp[j];
+    if (!OVERLAY_OK.includes(s.type) || !e.layout) continue;
+    if (e.layout === 'overlay') s.data.layout = 'overlay';
+    else s.data.layout = ''; /* 바탕 위 — applyRhythm 이 덮지 않게 빈 값으로 둔다 */
+  }
   return sections;
 }
 
@@ -244,6 +267,7 @@ export function applyRhythm(sections) {
   for (const s of sections) {
     const d = s.data;
     if (!d || d.layout) continue;
+    if (d.layout === '') { delete d.layout; continue; } /* 레퍼런스가 바탕 위로 정한 섹션 */
     if (s.type === 'problem' || s.type === 'coreSolution' || s.type === 'usecase' || s.type === 'recommend') d.layout = 'overlay';
     if (s.type === 'point') {
       d.layout = ['overlay', '', 'overlay-top', ''][p % 4];

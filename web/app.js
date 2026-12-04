@@ -16,8 +16,8 @@ import { measureLogoFile, productColorFromFiles } from '/src/brand.js';
 import { listBrands, loadBrand, saveBrand } from '/src/brandlib.js';
 import { newProject, STEPS, canDraft, missingForDraft, stripPrice, isPriceRow, parseFeatures, assertNoPrice } from '/src/project.js';
 import { buildDraft, buildFromPlan, creditSection } from '/src/draft.js';
-import { buildFacts, flagsFor, buildManualSearchPrompt, parseManualSearch, isSeriesName } from '/src/plan.js';
-import { detectTransport, readCatalog, searchFeatures, planPage, errorCopy, dataUrlToBlob } from '/src/ai.js';
+import { buildFacts, flagsFor, buildManualSearchPrompt, parseManualSearch, isSeriesName, blueprintFromProject, cleanBlueprint } from '/src/plan.js';
+import { detectTransport, readCatalog, searchFeatures, planPage, readReference, errorCopy, dataUrlToBlob } from '/src/ai.js';
 import { listSlots } from '/src/prompt.js';
 import { createEditor } from '/web/editor.js';
 import { freezeSections } from '/web/freeze.js';
@@ -233,6 +233,7 @@ function paintInput() {
     : '카탈로그 가격표 페이지 — 끌어다 놓거나 눌러서 고르세요';
 
   paintShots();
+  paintRef();
 
   const miss = missingForDraft(P.input);
   q('inputMissing').textContent = miss.length ? `아직 없는 것 — ${miss.join(', ')}` : '';
@@ -306,6 +307,147 @@ wireDrop(q('shotDrop'), q('shotFile'), async (fs) => {
   P.input.shots.push(...add);
   paintInput();
 }, true);
+
+/* ================= 1-a′ 레퍼런스 가져오기 =================
+ * 다른 상세페이지(캡처) 또는 이전 자사 작업 파일에서 "구성"만 가져온다.
+ * 캡처는 이 화면 메모리에만 두고 작업 파일에는 남기지 않는다 — 남의 이미지다. */
+let refShots = [];        /* [{ url }] — 구성 읽기 전용 */
+let refReading = null;
+const REF_LAYOUT = { overlay: '사진 위 글', plain: '바탕 위' };
+const REF_CUT = { macro: '부위 접사', usecase: '사용 장면', product: '제품 전체', situation: '현장 상황', background: '배경' };
+
+function paintRef() {
+  q('refThumbs').innerHTML = refShots.map((s, i) => `
+    <div class="thumb"><img src="${s.url}" alt="">
+      <button type="button" class="x2" data-ref-del-shot="${i}" title="빼기">×</button></div>`).join('');
+  q('refRead').disabled = !refShots.length || !!refReading;
+  const r = P.input.reference;
+  q('refOut').hidden = !r || !r.sections?.length;
+  if (!r || !r.sections?.length) return;
+  q('refCount').textContent = `${r.sections.length}개 · ${r.from === 'file' ? `작업 파일${r.name ? ` "${esc(r.name)}"` : ''}` : '캡처에서 읽음'}`;
+  const n = r.sections.length;
+  q('refList').innerHTML = r.sections.map((e, i) => {
+    const meta = [e.role, REF_LAYOUT[e.layout], e.items && e.type !== 'howto' ? `항목 ${e.items}` : '', REF_CUT[e.cut] ? `사진: ${REF_CUT[e.cut]}` : '']
+      .filter(Boolean).map(esc).join(' · ');
+    const steps = e.type === 'howto'
+      ? `<input class="txt ref-steps" data-ref-steps="${i}" value="${esc((e.steps || []).join(' / '))}"
+           placeholder="단계 주제를 / 로 나눠 쓰세요 (예: 배터리 장착 / 비트 끼우기)">` : '';
+    return `<li class="${e.type === 'howto' ? 'howto' : ''}"><div class="ref-row">
+      <b>${esc(SECTION_TYPES[e.type]?.label || e.type)}${e.type === 'howto' ? ` ${e.items || ''}단계` : ''}</b>
+      <span class="ref-meta">${meta}</span>
+      <span class="ref-btns">
+        <button type="button" data-ref-move="${i}:-1" title="위로"${i === 0 ? ' disabled' : ''}>↑</button>
+        <button type="button" data-ref-move="${i}:1" title="아래로"${i === n - 1 ? ' disabled' : ''}>↓</button>
+        <button type="button" data-ref-drop="${i}" title="이 섹션 빼기">×</button>
+      </span></div>${steps}</li>`;
+  }).join('');
+  const ex = r.extras || [];
+  q('refExtras').innerHTML = [
+    r.sections.some((e) => e.type === 'howto')
+      ? '사용 · 조립 방법은 단계 주제만 가져왔습니다. 설명은 이 제품의 사실로 새로 쓰고, <b>자사 매뉴얼과 대조</b>하라는 표시가 붙습니다.' : '',
+    ex.length ? `레퍼런스에 있던 ${ex.map(esc).join(' · ')} 은(는) 이 생성기의 섹션이 아니라 뺐습니다. 필요하면 3단계에서 글 · 사진 블록으로 넣으세요.` : ''
+  ].filter(Boolean).join('<br>');
+}
+
+function setReference(ref) {
+  if (ref) ref.sections = cleanBlueprint(ref.sections);
+  P.input.reference = ref && ref.sections.length ? ref : null;
+  paintRef();
+  scheduleAutosave(P);
+}
+
+document.querySelectorAll('[data-ref-tab]').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('[data-ref-tab]').forEach((x) => x.classList.toggle('on', x === b));
+  q('refImagePane').hidden = b.dataset.refTab !== 'image';
+  q('refFilePane').hidden = b.dataset.refTab !== 'file';
+}));
+
+wireDrop(q('refDrop'), q('refFile'), async (fs) => {
+  const list = fs.filter((f) => f.type.startsWith('image/')).slice(0, Math.max(0, 6 - refShots.length));
+  if (!list.length) return;
+  /* 긴 캡처는 세로가 수만 px 이다. 폭 기준으로 줄이고 세로는 넉넉히 둔다 */
+  refShots.push(...await Promise.all(list.map(async (f) => ({ url: await shrinkImage(f, 30000) }))));
+  q('refState').textContent = '';
+  paintRef();
+}, true);
+q('refThumbs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ref-del-shot]');
+  if (!b) return;
+  refShots.splice(Number(b.dataset.refDelShot), 1);
+  paintRef();
+});
+
+q('refRead').addEventListener('click', async () => {
+  await aiReady;
+  if (!P.ai || !P.ai.canImages) {
+    q('refState').textContent = '구성을 읽으려면 아티팩트(Claude)나 로컬 서버가 필요합니다. 이전 자사 작업 파일은 바로 가져올 수 있습니다.';
+    return;
+  }
+  refReading = new AbortController();
+  paintRef();
+  q('refState').textContent = '구성을 읽는 중입니다…';
+  try {
+    const ref = await readReference(P.ai, {
+      images: refShots.map((s) => s.url),
+      signal: refReading.signal,
+      onProgress: (i, n) => { q('refState').textContent = n > 1 ? `구성을 읽는 중입니다 (${i}/${n})…` : '구성을 읽는 중입니다…'; }
+    });
+    setReference(ref);
+    q('refState').textContent = `섹션 ${ref.sections.length}개를 읽었습니다. 아래에서 빼거나 순서를 바꿀 수 있습니다.`;
+  } catch (e) {
+    q('refState').textContent = `읽지 못했습니다 — ${errorCopy(e)}`;
+  }
+  refReading = null;
+  paintRef();
+});
+
+async function importRefFile(f) {
+  const snap = parseSnapshot(await readText(f).catch(() => ''));
+  if (!snap) { q('refFileState').textContent = '상세페이지 생성기 작업 파일이 아닙니다.'; return; }
+  try {
+    const ref = blueprintFromProject(snap.project);
+    setReference(ref);
+    /* 같은 회사 작업이니 스타일(판형)도 따라간다 */
+    if (ref.preset && PRESETS[ref.preset]) P.draft.preset = ref.preset;
+    q('refFileState').textContent = `"${ref.name || '이름 없는 작업'}" 의 구성 ${ref.sections.length}개를 가져왔습니다${ref.preset && PRESETS[ref.preset] ? ` · 스타일 ${PRESETS[ref.preset].name}` : ''}. 글과 사진은 가져오지 않았습니다.`;
+  } catch (e) {
+    q('refFileState').textContent = e.message;
+  }
+}
+wireDrop(q('refFileDrop'), q('refJson'), importRefFile, false);
+
+q('refList').addEventListener('click', (e) => {
+  const r = P.input.reference;
+  if (!r) return;
+  const mv = e.target.closest('[data-ref-move]');
+  const dr = e.target.closest('[data-ref-drop]');
+  if (mv) {
+    const [i, d] = mv.dataset.refMove.split(':').map(Number);
+    const j = i + d;
+    if (j < 0 || j >= r.sections.length) return;
+    [r.sections[i], r.sections[j]] = [r.sections[j], r.sections[i]];
+    setReference(r);
+  } else if (dr) {
+    r.sections.splice(Number(dr.dataset.refDrop), 1);
+    setReference(r);
+  }
+});
+q('refList').addEventListener('change', (e) => {
+  const inp = e.target.closest('[data-ref-steps]');
+  const r = P.input.reference;
+  if (!inp || !r) return;
+  const sec = r.sections[Number(inp.dataset.refSteps)];
+  sec.steps = inp.value.split(/[\/,·\n]/).map((x) => x.trim()).filter(Boolean);
+  if (!sec.steps.length) delete sec.steps;
+  sec.items = 0;
+  setReference(r);
+});
+q('refClear').addEventListener('click', () => {
+  refShots = [];
+  q('refState').textContent = '';
+  q('refFileState').textContent = '';
+  setReference(null);
+});
 
 function paintBrandList() {
   document.getElementById('brandList').innerHTML = listBrands()
@@ -686,7 +828,8 @@ const product = () => ({
   hints: [...P.input.features, ...(P.input.catalog?.features || []), ...(P.input.catalog?.web || []).map((f) => f.text)]
     .filter(Boolean).join(' ')
 });
-const factsSig = () => JSON.stringify(buildFacts(P.input).map((f) => f.text));
+/* 레퍼런스 구성이 바뀌어도 다시 기획할 때가 된 것이다 */
+const factsSig = () => JSON.stringify([buildFacts(P.input).map((f) => f.text), P.input.reference?.sections || null]);
 
 /* 사양표는 문서에 복사해 두지 않고 1단계 값에서 그때그때 만든다.
  * 복사해 두면 1단계에서 고친 값과 어긋난다. */
@@ -759,7 +902,9 @@ async function makeDraft({ fresh = false } = {}) {
       const plan = await planPage(P.ai, P.input, { signal: planning.signal, fresh });
       P.draft.sections = buildFromPlan(P.input, plan);
       P.draft.facts = plan.facts;
-      P.draft.plan = { angle: plan.angle, order: plan.order, notes: plan.notes };
+      const ref = P.input.reference;
+      P.draft.plan = { angle: plan.angle, order: plan.order, notes: plan.notes,
+        ref: ref && ref.sections.length ? (ref.from === 'file' ? `이전 작업 "${ref.name || '이름 없음'}"` : '첨부한 레퍼런스') : '' };
       P.draft.mode = 'ai';
       P.draft.by = P.ai.label;
       editor.reset();
@@ -813,7 +958,8 @@ function paintPlan() {
     : d.mode === 'rules'
       ? '규칙으로 만든 초안입니다. 입력한 특징에 순위만 매겨 옮긴 것이라 기획이 아닙니다. 모델을 쓸 수 있을 때 다시 기획해 주세요.'
       : '';
-  q('planMode').textContent = d.error ? `${d.error}\n${mode}` : mode;
+  const refLine = d.plan && d.plan.ref ? `\n${d.plan.ref}의 구성(순서 · 배치)을 따랐습니다. 글은 이 제품의 사실로 새로 썼습니다.` : '';
+  q('planMode').textContent = (d.error ? `${d.error}\n${mode}` : mode) + refLine;
 
   const pl = d.plan;
   q('planAngle').textContent = pl && pl.angle ? `기획 의도 — ${pl.angle}` : '';
@@ -838,7 +984,11 @@ const srcLink = (f) => (f.sources || []).slice(0, 2).map((s) =>
   `<a href="${esc(s.uri)}" target="_blank" rel="noopener" title="${esc(s.title || '')}">출처</a>`).join('');
 
 function basisHtml(s) {
-  if (P.draft.mode !== 'ai') return '';
+  if (s.type === 'howto') return howtoNote + (P.draft.mode === 'ai' ? basisOnly(s) : '');
+  return P.draft.mode === 'ai' ? basisOnly(s) : '';
+}
+const howtoNote = '<div class="basis gen"><span>확인</span>사용 · 조립 순서는 제품마다 다릅니다. 자사 매뉴얼과 대조해 고쳐 주세요.</div>';
+function basisOnly(s) {
   const cited = (s.basis || []).map((id) => P.draft.facts.find((f) => f.id === id)).filter(Boolean);
   if (cited.length) {
     return `<div class="basis"><span>근거</span>${
@@ -901,6 +1051,7 @@ const FIELDS = {
   compare: [['headline', '제목'], ['desc', '설명']],
   cert: [['headline', '제목'], ['note', '안내']],
   usecase: [['headline', '제목']],
+  howto: [['headline', '제목']],
   recommend: [['headline', '제목']],
   spec: [['headline', '제목']],
   care: [['headline', '제목']],
@@ -1451,6 +1602,7 @@ function restore(snap) {
   P.draft = { ...fresh.draft, ...(p.draft || {}) };
   P.width = p.width || fresh.width;
   P.handoff = !!p.handoff;
+  refShots = [];
   /* 글 칸은 문서에서 다시 채운다 */
   q('brandName').value = P.input.brand || '';
   q('prodName').value = P.input.name || '';
@@ -1547,6 +1699,7 @@ q('workFile').addEventListener('change', async () => {
 /* 작업 파일(.json)을 창 어디에나 끌어다 놓아도 된다 */
 document.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) e.preventDefault(); });
 document.addEventListener('drop', async (e) => {
+  if (e.target.closest && e.target.closest('[data-el="refFileDrop"]')) return; /* 레퍼런스로 가져오는 파일 */
   const f = [...(e.dataTransfer?.files || [])].find((x) => /\.json$/i.test(x.name) || x.type === 'application/json');
   if (!f) return;
   e.preventDefault();

@@ -412,12 +412,13 @@ export function parseExtract(raw, { codeHint = '' } = {}) {
 
 export const PLAN_TYPES = [
   'hero', 'problem', 'solutionIntro', 'featuresGrid',
-  'coreSolution', 'point', 'usecase', 'recommend'
+  'coreSolution', 'point', 'usecase', 'howto', 'recommend'
 ];
 const POINT_CUTS = ['macro', 'usecase', 'product'];
 
-export function buildPlanPrompt({ brand, name, code }, facts) {
+export function buildPlanPrompt({ brand, name, code }, facts, blueprint = null) {
   const list = facts.map((f) => `${f.id} (${f.src}) ${f.text}`).join('\n');
+  const bp = blueprintPrompt(blueprint);
   return `너는 공구 상세페이지를 기획하는 MD다. 이 제품을 유통하는 회사의 작성자가 네 초안을 받아 직접 고쳐 쓴다. 너는 초안을 기획한다.
 
 [제품]
@@ -439,7 +440,8 @@ ${list || '(없음)'}
 4. 흐름은 이렇다: hero(시선) → problem(현장의 불편) → solutionIntro(해결 제시) → featuresGrid(한눈에) →
    coreSolution(핵심 한 줄) → point(강점, 3~4개) → usecase(쓰이는 현장) → recommend(추천 대상).
    사실이 모자라 못 채우는 섹션은 뺀다. 억지로 채우지 않는다.
-
+   howto(사용 · 조립 방법)는 [구성]에 있거나 사실 목록에 사용 · 조립 절차가 있을 때만 넣는다.
+${bp}
 [지킬 것 — 어기면 초안 전체를 버린다]
 - 숫자, 단위, 인증, 시험 결과, 순위, 경쟁 제품과의 비교, "최고·최초·1위·유일" 같은 표현은 사실 목록에 있는 것만 쓴다.
   목록에 없는 숫자는 한 글자도 만들지 않는다.
@@ -481,6 +483,9 @@ coreSolution  {"specLine": "근거 수치가 든 한 문장", "headline": "핵�
 point         {"headline": "이득을 말하는 두 줄 문장", "desc": "근거 수치를 담은 한 문장", "cut": "macro | usecase | product", "scene": "..."}
 usecase       {"headline": "...", "items": [{"title": "장소·작업 이름", "desc": "거기서 하는 일 한 문장", "scene": "..."}]}   ← 3개
 recommend     {"headline": "두 줄 문장", "items": ["~하시는 분", "..."], "scene": "..."}   ← 3~4개
+howto         {"headline": "두 줄 문장", "items": [{"title": "단계 이름 (예: 배터리 장착)", "desc": "그 단계에서 하는 동작 한 문장", "scene": "..."}]}   ← 2~6단계
+   howto 의 desc 는 사실 목록에 절차가 있을 때만 구체적으로 쓴다. 없으면 이 공구 종류의 일반적인 동작만 짧게 쓰고,
+   notes 에 "사용 방법은 자사 매뉴얼로 확인이 필요합니다"라고 적는다. 레퍼런스의 문장을 옮기지 않는다.
    cut 은 그 포인트를 보여줄 사진의 성격이다. macro=부위 접사, usecase=쓰는 장면, product=제품 전체.
 
 [답]
@@ -666,6 +671,13 @@ function normalizeText(type, d) {
         .filter((x) => x.title);
       return items.length ? { headline: str(d.headline), items: items.slice(0, 3) } : null;
     }
+    case 'howto': {
+      const items = (Array.isArray(d.items) ? d.items : [])
+        .filter(isObj)
+        .map((x) => ({ title: str(x.title), desc: str(x.desc), ...(sceneOf(x.scene) ? { scene: sceneOf(x.scene) } : {}) }))
+        .filter((x) => x.title);
+      return items.length >= 2 ? { headline: str(d.headline), items: items.slice(0, 6) } : null;
+    }
     case 'recommend': {
       const items = (Array.isArray(d.items) ? d.items : []).map(str).filter(Boolean);
       return items.length ? { headline: str(d.headline), items: items.slice(0, 4) } : null;
@@ -685,4 +697,137 @@ export function parseJsonLoose(text) {
   const b = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']'));
   if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch { /* 아래로 */ } }
   throw new Error('응답에서 JSON 을 찾지 못했습니다');
+}
+
+
+/* ------------------------------------------------------------------
+   3. 레퍼런스 — 다른 상세페이지의 "구성"만 가져온다
+
+   가져오는 것: 섹션 순서, 각 섹션의 역할, 배치(사진 위 글인지), 항목 · 단계 수,
+   사진 성격, 사용 · 조립 방법의 단계 주제. 가져오지 않는 것: 문장, 사진, 숫자.
+   남의 문구와 사진은 저작물이고, 숫자는 그 제품의 사실이지 우리 제품의 사실이 아니다.
+------------------------------------------------------------------ */
+
+const REF_CUTS = ['macro', 'usecase', 'product', 'situation', 'background'];
+const LAYOUT_WORD = { overlay: '사진 위에 글', plain: '바탕 위 글 · 사진 따로' };
+const TYPE_WORD = {
+  hero: '첫 화면', problem: '현장의 불편', solutionIntro: '해결 제시', featuresGrid: '특징 한눈에',
+  coreSolution: '핵심 한 줄', point: '강점 하나', usecase: '사용 장면', howto: '사용 · 조립 방법', recommend: '추천 대상'
+};
+
+/* 레퍼런스에서 온 짧은 글(역할 · 단계 주제)에서 숫자와 단위를 지운다 — 그 제품의 수치일 수 있다 */
+const noNums = (t, max) => str(t).replace(/[0-9]+(?:[.,][0-9]+)*\s*(?:[a-zA-Z%°·/]+[0-9]*|인치|단계|단|개|매|분|초|회|배)*/g, '')
+  .replace(/\s+([,.])/g, '$1').replace(/^[,.\s]+|[,.\s]+$/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/* 구성 한 줄을 다듬는다. 모양이 틀리면 null */
+function cleanEntry(e) {
+  if (!isObj(e) || !PLAN_TYPES.includes(str(e.type))) return null;
+  const out = { type: str(e.type) };
+  const role = noNums(e.role, 60);
+  if (role) out.role = role;
+  const lay = str(e.layout);
+  if (lay === 'overlay' || lay === 'plain') out.layout = lay;
+  const n = Math.round(Number(e.items));
+  if (Number.isFinite(n) && n > 0) out.items = Math.min(9, n);
+  if (REF_CUTS.includes(str(e.cut))) out.cut = str(e.cut);
+  if (out.type === 'howto') {
+    /* 단계는 주제만 — 짧은 명사구로 자른다. 숫자는 지운다(그 제품의 수치일 수 있다) */
+    const steps = (Array.isArray(e.steps) ? e.steps : []).map((x) => noNums(isObj(x) ? x.title : x, 24)).filter(Boolean);
+    if (steps.length) out.steps = steps.slice(0, 8);
+    out.items = out.steps ? out.steps.length : Math.max(2, Math.min(6, out.items || 4));
+  }
+  return out;
+}
+
+export function cleanBlueprint(list) {
+  return (Array.isArray(list) ? list : []).map(cleanEntry).filter(Boolean).slice(0, 20);
+}
+
+/* 기획 프롬프트에 넣을 [구성] — 레퍼런스가 없으면 빈 글 */
+export function blueprintPrompt(blueprint) {
+  const bp = cleanBlueprint(blueprint && blueprint.sections);
+  if (!bp.length) return '';
+  const lines = bp.map((e, i) => {
+    const bits = [`${e.type}(${TYPE_WORD[e.type]})`];
+    if (e.role) bits.push(`역할: ${e.role}`);
+    if (e.layout) bits.push(LAYOUT_WORD[e.layout]);
+    if (e.items && e.type !== 'howto') bits.push(`항목 ${e.items}개`);
+    if (e.cut) bits.push(`사진: ${e.cut}`);
+    if (e.type === 'howto') bits.push(e.steps ? `단계 ${e.steps.length}개 — ${e.steps.join(' / ')}` : `단계 ${e.items}개`);
+    return `${i + 1}. ${bits.join(' · ')}`;
+  }).join('\n');
+  return `
+[구성 — 작성자가 고른 레퍼런스의 섹션 순서. 위 4번의 흐름 대신 이 순서와 개수를 따른다]
+${lines}
+- 이 구성은 뼈대일 뿐이다. 글은 위 사실 목록으로만 새로 쓴다. 레퍼런스 제품의 문구, 수치, 기능을 짐작해 넣지 않는다.
+- 사실이 없어 채울 수 없는 섹션은 빼고 notes 에 "구성 n번(역할)을 사실이 없어 뺐다"고 적는다.
+- howto 의 단계 주제는 이 제품에도 맞을 때만 쓴다. 이 제품에 없는 부품(예: 배터리 없는 공구의 배터리 장착)이 나오는 단계는 바꾸거나 빼고 notes 에 적는다.
+`;
+}
+
+/* 다른 상세페이지 이미지(위에서 아래로 자른 조각들)를 보고 구성만 적게 한다 */
+export function buildReferencePrompt({ part = 1, parts = 1 } = {}) {
+  return `너는 상세페이지 구성을 분석하는 MD다. 첨부한 이미지는 어떤 공구 상세페이지 한 장을 위에서 아래로 자른 조각이다${parts > 1 ? ` (전체 ${parts}묶음 중 ${part}번째 묶음. 앞 묶음에서 이어지는 섹션이면 continues 를 true 로)` : ''}.
+이 페이지의 "구성"만 적는다. 무엇이 어떤 순서로, 어떤 배치로 놓였는지다.
+
+[적지 않는 것 — 어기면 답 전체를 버린다]
+- 페이지의 문장, 카피, 제품명, 브랜드, 숫자, 수치, 인증 번호, 가격. 한 글자도 옮기지 않는다.
+- role 과 steps 는 네 말로 아주 짧게 쓴다. 예) role "손에 쥔 모습으로 가벼움 강조", steps ["배터리 장착", "비트 끼우기", "방향 선택", "작업"]
+
+[섹션 종류 — 이 중에서만 고른다]
+hero(첫 화면 · 제품 대표 사진) · problem(현장 불편을 묻는 장면) · solutionIntro(해결 제시 · 아이콘 몇 개) ·
+featuresGrid(특징 목록 · 아이콘 격자) · coreSolution(핵심 한 줄 · 큰 사진) · point(강점 하나씩 · 번호) ·
+usecase(쓰이는 현장 여러 장) · howto(사용 방법 · 조립 방법 · 단계별 설명) · recommend(이런 분께 추천)
+- 사양표, 구성품, 주의사항, 인증서, 비교표, 자주 묻는 질문, 배송 안내처럼 위에 없는 것은 섹션에 넣지 말고 extras 에 이름만 적는다.
+- 번호가 붙은 단계별 사진 · 설명(조립 순서, 사용 순서, 교체 방법)은 howto 다. 단계 수만큼 steps 를 적는다.
+
+[답]
+JSON 하나만 낸다.
+{"sections": [{"type": "point", "role": "짧은 역할", "layout": "overlay | plain", "items": 3, "cut": "macro | usecase | product | situation | background", "steps": ["howto 일 때만"], "continues": false}],
+ "extras": ["사양표", "주의사항"]}
+- layout: 사진 위에 글이 얹혀 있으면 overlay, 바탕 위 글과 사진이 따로면 plain.
+- items: 아이콘 · 항목 · 사진 칸 개수(있을 때만).`;
+}
+
+/* 묶음별 답을 하나로 합친다 — 다음 묶음 첫 섹션이 continues 면 앞 섹션과 합친다 */
+export function parseReference(raws) {
+  const out = [];
+  const extras = new Set();
+  for (const raw of (Array.isArray(raws) ? raws : [raws])) {
+    if (!isObj(raw)) continue;
+    (Array.isArray(raw.extras) ? raw.extras : []).map((x) => str(x).slice(0, 20)).filter(Boolean).forEach((x) => extras.add(x));
+    (Array.isArray(raw.sections) ? raw.sections : []).forEach((e, i) => {
+      const c = cleanEntry(e);
+      if (!c) return;
+      const prev = out.at(-1);
+      if (i === 0 && e.continues === true && prev && prev.type === c.type) {
+        if (c.type === 'howto' && c.steps) { prev.steps = [...(prev.steps || []), ...c.steps].slice(0, 8); prev.items = prev.steps.length; }
+        else if (c.items) prev.items = Math.min(9, (prev.items || 0) + c.items);
+        return;
+      }
+      out.push(c);
+    });
+  }
+  if (!out.length) throw new Error('구성을 읽지 못했습니다');
+  return { from: 'image', sections: out.slice(0, 20), extras: [...extras] };
+}
+
+/* 이전 자사 작업 파일에서 구성을 뽑는다 — 섹션 종류 · 배치 · 항목 수 · 사진 성격만 */
+export function blueprintFromProject(project) {
+  const secs = (project && project.draft && project.draft.sections) || [];
+  const sections = cleanBlueprint(secs.map((s) => {
+    const d = s.data || {};
+    const items = Array.isArray(d.items) ? d.items.length : Array.isArray(d.icons) ? d.icons.length : 0;
+    const cut = (d.image && d.image.cut) || '';
+    return {
+      type: s.type,
+      layout: d.layout ? 'overlay' : 'plain',
+      items,
+      cut,
+      steps: s.type === 'howto' ? (d.items || []).map((x) => x.title) : undefined
+    };
+  }));
+  if (!sections.length) throw new Error('이 파일에는 가져올 섹션이 없습니다');
+  const name = str(project.input && project.input.name);
+  return { from: 'file', name, preset: str(project.draft && project.draft.preset), sections, extras: [] };
 }

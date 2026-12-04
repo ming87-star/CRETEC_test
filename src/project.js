@@ -39,6 +39,9 @@ export function newProject() {
         /* 웹에서 찾은 특징 [{ text, sources: [{ title, uri }] }]. 출처가 있어야 사실로 친다 */
         web: [], webState: '', webSources: []
       },
+      /* 레퍼런스 구성 { from: 'image'|'file', name, preset, sections: [{ type, role, layout, items, cut, steps }], extras }.
+       * 구성만 — 남의 글 · 사진 · 숫자는 담지 않는다(plan.js cleanBlueprint) */
+      reference: null,
       planner: ''            /* 페이지 맨 아래 "기획 : OOO, 서민규 (26.10월)" 의 OOO */
     },
     draft: {
