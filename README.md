@@ -103,6 +103,6 @@ ZIP 을 다시 받아 풀고, 그 안의 파일들을 기존 폴더(`C:\상세�
 ## 개발
 
 - 정적 호스팅용 묶음: `node scripts/build-web.js` → `dist/`
-- 브라우저 안 저장용 글꼴: `node scripts/fetch-fonts.mjs` → `web/fonts/` (구글 폰트를 한글 전체만 남겨 woff2 로. `pyftsubset` 필요: `pip install fonttools brotli`). 깃에는 안 올라가고, 없으면 기본 글꼴로 저장된다.
+- 브라우저 안 저장용 글꼴: `node scripts/fetch-fonts.mjs` → `web/fonts/` (구글 폰트를 한글 전체만 남겨 woff2 로. `pyftsubset` 필요: `pip install fonttools brotli`). 만든 woff2 는 깃에 들어 있다(공용 주소 빌드에 필요). 다시 만들 때만 돌린다.
 - 서버 없이 섹션 이미지만 뽑기: `npm run export`
 - 프롬프트 설계와 검증 기록: `docs/프롬프트-템플릿.md`
