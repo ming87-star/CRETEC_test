@@ -16,10 +16,18 @@ import { measureLogoFile, productColorFromFiles } from '/src/brand.js';
 import { listBrands, loadBrand, saveBrand } from '/src/brandlib.js';
 import { newProject, STEPS, canDraft, missingForDraft, stripPrice, isPriceRow, parseFeatures, assertNoPrice } from '/src/project.js';
 import { buildDraft, buildFromPlan, creditSection } from '/src/draft.js';
-import { buildFacts, flagsFor, buildManualSearchPrompt, parseManualSearch, isSeriesName, blueprintFromProject, cleanBlueprint } from '/src/plan.js';
-import { detectTransport, readCatalog, searchFeatures, planPage, readReference, errorCopy, dataUrlToBlob } from '/src/ai.js';
+import { buildFacts, flagsFor, textOf, isSeriesName, blueprintFromProject, cleanBlueprint } from '/src/plan.js';
+import {
+  buildChatExtractPrompt, parseChatExtract, buildChatSearchPrompt, parseChatSearch,
+  buildChatPlanPrompt, parseChatPlan, buildChatReferencePrompt, parseChatReference
+} from '/src/chat.js';
+import {
+  detectTransport, readCatalog, searchFeatures, planPage, readReference, errorCopy, dataUrlToBlob,
+  chatPriceImages, referenceSheets
+} from '/src/ai.js';
 import { listSlots } from '/src/prompt.js';
 import { createEditor } from '/web/editor.js';
+import { createChatAsk } from '/web/chatask.js';
 import { freezeSections } from '/web/freeze.js';
 import { CAN_EXPORT } from '/web/config.js';
 import {
@@ -313,6 +321,7 @@ wireDrop(q('shotDrop'), q('shotFile'), async (fs) => {
  * 캡처는 이 화면 메모리에만 두고 작업 파일에는 남기지 않는다 — 남의 이미지다. */
 let refShots = [];        /* [{ url }] — 구성 읽기 전용 */
 let refReading = null;
+let aiKnown = false;      /* 쓸 수 있는 AI 가 있는지 알아봤나 — 그 전에는 단추를 바꾸지 않는다 */
 const REF_LAYOUT = { overlay: '사진 위 글', plain: '바탕 위' };
 const REF_CUT = { macro: '부위 접사', usecase: '사용 장면', product: '제품 전체', situation: '현장 상황', background: '배경' };
 
@@ -321,6 +330,9 @@ function paintRef() {
     <div class="thumb"><img src="${s.url}" alt="">
       <button type="button" class="x2" data-ref-del-shot="${i}" title="빼기">×</button></div>`).join('');
   q('refRead').disabled = !refShots.length || !!refReading;
+  q('refRead').hidden = aiKnown && !(P.ai && P.ai.canImages);
+  q('refChatBtn').hidden = !aiKnown || refAsk.isOpen;
+  q('refChatBtn').disabled = !refShots.length;
   const r = P.input.reference;
   q('refOut').hidden = !r || !r.sections?.length;
   if (!r || !r.sections?.length) return;
@@ -379,10 +391,7 @@ q('refThumbs').addEventListener('click', (e) => {
 
 q('refRead').addEventListener('click', async () => {
   await aiReady;
-  if (!P.ai || !P.ai.canImages) {
-    q('refState').textContent = '구성을 읽으려면 아티팩트(Claude)나 로컬 서버가 필요합니다. 이전 자사 작업 파일은 바로 가져올 수 있습니다.';
-    return;
-  }
+  if (!P.ai || !P.ai.canImages) { refAsk.open(); return; }
   refReading = new AbortController();
   paintRef();
   q('refState').textContent = '구성을 읽는 중입니다…';
@@ -400,6 +409,23 @@ q('refRead').addEventListener('click', async () => {
   refReading = null;
   paintRef();
 });
+
+/* 채팅 AI 로 — 긴 캡처를 모음판으로 만들어 복사해 준다 */
+const refAsk = createChatAsk(q('refAsk'), {
+  title: '채팅 AI 로 구성 읽기',
+  tip: 'ChatGPT · Claude · Gemini 어느 것이든 됩니다. 회사에서 허용한 것을 쓰세요.',
+  copyText, saveBlob,
+  prompt: () => buildChatReferencePrompt(),
+  images: () => referenceSheets(refShots.map((s) => s.url)),
+  imageName: '레퍼런스 모음판',
+  onAnswer: (text) => {
+    const ref = parseChatReference(text);
+    setReference(ref);
+    q('refState').textContent = `섹션 ${ref.sections.length}개를 읽었습니다. 아래에서 빼거나 순서를 바꿀 수 있습니다.`;
+  },
+  onClose: () => paintRef()
+});
+q('refChatBtn').addEventListener('click', () => { refAsk.open(); paintRef(); });
 
 async function importRefFile(f) {
   const snap = parseSnapshot(await readText(f).catch(() => ''));
@@ -459,7 +485,9 @@ function paintBrandList() {
 /* 쓸 수 있는 모델 경로. 감지가 끝나기 전에 누르는 경우를 위해 약속을 들고 있는다. */
 const aiReady = detectTransport().then((t) => {
   P.ai = t;
-  paintReadBtn();
+  aiKnown = true;
+  paintCatalog();
+  paintRef();
   if (P.step === 2) paintPlan();
 });
 
@@ -556,16 +584,16 @@ const searchKnown = () => {
 };
 
 /* 채팅 AI 에 부탁 — 문구를 복사하고 붙여 넣을 칸을 연다 */
-async function manualSearch() {
-  const text = buildManualSearchPrompt({ brand: P.input.brand, name: P.input.name, code: P.input.code, known: searchKnown() });
-  const ok = await copyText(text).then(() => true, () => false);
-  q('manualBox').hidden = false;
-  q('manualArea').value = '';
-  q('manualArea').focus();
-  P.input.catalog.webState = ok ? '검색 부탁 문구를 복사했습니다. 채팅 AI 에 붙여 넣고, 답을 아래 칸에 붙여 넣으세요.'
-    : '복사가 막혔습니다. "문구 다시 복사"를 눌러 주세요.';
-  paintWebBtn();
-}
+const webAsk = createChatAsk(q('webAsk'), {
+  title: '채팅 AI 로 웹에서 특징 찾기',
+  copyText, saveBlob,
+  prompt: () => buildChatSearchPrompt({ brand: P.input.brand, name: P.input.name, code: P.input.code, known: searchKnown() }),
+  onAnswer: (text) => {
+    applySearch(parseChatSearch(text));
+    paintCatalog();
+    paintInput();
+  }
+});
 
 function applySearch(r) {
   const c = P.input.catalog;
@@ -580,22 +608,9 @@ function applySearch(r) {
   if (r.notes.length) c.notes = [...c.notes, ...r.notes.map((n) => `검색: ${n}`)];
 }
 
-q('manualLoad').addEventListener('click', () => {
-  try {
-    applySearch(parseManualSearch(q('manualArea').value));
-    q('manualBox').hidden = true;
-  } catch (e) {
-    P.input.catalog.webState = `답을 읽지 못했습니다 — ${e.message}. 채팅 AI 의 답 전체를 복사해 붙여 넣어 주세요.`;
-  }
-  paintCatalog();
-  paintInput();
-});
-q('manualCopy').addEventListener('click', () => manualSearch());
-q('manualClose').addEventListener('click', () => { q('manualBox').hidden = true; });
-
 async function runSearch() {
   const c = P.input.catalog;
-  if (!canAutoSearch()) return manualSearch();
+  if (!canAutoSearch()) { webAsk.open(); return; }
   if (searching) { searching.abort(); return; }
   searching = new AbortController();
   c.webState = '';
@@ -633,10 +648,12 @@ q('webList').addEventListener('click', (e) => {
 /* 다른 행을 고르면 그 행으로, "시리즈 전체"면 비슷한 모델 전체를 다시 읽는다 */
 q('readCands').addEventListener('click', (e) => {
   if (reading) return;
+  /* 채팅 AI 로 읽었으면 다시 읽을 때도 그 길로 */
+  const again = (o) => (P.ai && !P.input.catalog.byChat ? readPrice(o) : askPrice(o));
   const s = e.target.closest('[data-series]');
-  if (s) { readPrice({ series: true }); return; }
+  if (s) { again({ series: true }); return; }
   const b = e.target.closest('[data-pick]');
-  if (b) readPrice({ pick: b.dataset.pick });
+  if (b) again({ pick: b.dataset.pick });
 });
 
 /* 시리즈 모델별 표 고치기 */
@@ -657,11 +674,18 @@ q('variantTable').addEventListener('click', (e) => {
 
 function paintReadBtn() {
   const btn = q('readBtn');
+  const chat = q('readChatBtn');
   const c = P.input.catalog;
+  const auto = !!P.ai || !aiKnown;
   let why = '';
   if (!P.input.priceTable) why = '가격표 페이지를 먼저 올려 주세요.';
-  else if (!P.ai) why = '이 화면에서는 모델을 쓸 수 없습니다. 사양을 직접 입력해 주세요.';
   else if (!P.input.name.trim() && !P.input.code.trim()) why = '제품명이나 상품코드가 있어야 표에서 행을 찾습니다.';
+
+  /* 바로 읽을 수 있는 AI 가 없으면 "채팅 AI 로 읽기"가 큰 단추가 된다 */
+  btn.hidden = !auto;
+  chat.hidden = !aiKnown || !!reading || readAsk.isOpen;
+  chat.disabled = !!why;
+  chat.textContent = c.specs.length && !P.ai ? '채팅 AI 로 다시 읽기' : '채팅 AI 로 읽기';
 
   if (reading) {
     btn.textContent = '멈추기';
@@ -673,6 +697,64 @@ function paintReadBtn() {
   btn.disabled = !!why;
   q('readState').textContent = c.state || why;
 }
+
+/* 읽은 결과를 1단계 칸에 넣는다. 바로 읽든 채팅 AI 의 답을 붙여 넣든 같은 길로 들어온다.
+ * 돌려주는 값: 행은 찾았는데 특징이 하나도 없으면 true */
+function applyExtract(r) {
+  const c = P.input.catalog;
+  c.notes = r.notes;
+  c.candidates = r.candidates;
+  if (r.series && r.matched) {
+    /* 시리즈 — 모델명·상품코드가 여럿. 제품명은 "공통 모델명 시리즈", 상품코드 칸은 비운다(표에 모델마다 있다). */
+    const autoCode = P.input.code.trim() && r.variants.rows.some((v) => v.code === P.input.code.trim());
+    c.series = true;
+    c.model = r.model;
+    c.matchedBy = 'series';
+    c.variants = r.variants;
+    c.specs = r.specs.map((x) => ({ ...x, grade: 'draft' }));
+    c.features = r.features;
+    c.state = `${r.model || '시리즈'} — ${r.variants.rows.length}개 모델을 읽었습니다. 모델별 표를 원본과 대조해 주세요.`;
+    if (r.model && r.model !== P.input.name.trim()) {
+      P.input.name = r.model;
+      q('prodName').value = r.model;
+      c.state += ` 제품명을 "${r.model}" 로 바꿨습니다.`;
+    }
+    if (autoCode) {
+      P.input.code = '';
+      q('prodCode').value = '';
+      c.state += ' 시리즈라서 상품코드 칸은 비웠습니다(모델별 표에 있습니다).';
+    }
+  } else if (!r.matched) {
+    c.model = '';
+    c.matchedBy = '';
+    c.state = r.candidates.length
+      ? '입력한 제품명과 꼭 맞는 행이 없습니다. 아래 비슷한 행 중에서 고르거나 제품명을 확인해 주세요.'
+      : '가격표에서 이 제품의 행을 찾지 못했습니다. 제품명과 상품코드를 확인해 주세요.';
+    return false;
+  } else {
+    c.model = r.model;
+    c.matchedBy = r.matchedBy;
+    c.series = false;
+    c.variants = { cols: [], rows: [] };
+    c.specs = r.specs.map((x) => ({ ...x, grade: 'draft' }));
+    c.features = r.features;
+    /* 시리즈 제품: 입력한 이름과 글자가 다른 행을 골랐으면 그 사실을 말한다 */
+    c.state = r.matchedBy === 'similar' && r.model && r.model !== P.input.name.trim()
+      ? `입력한 "${P.input.name.trim()}" 과 가장 비슷한 "${r.model}" 행을 읽었습니다. 맞는지 확인하고 원본과 대조해 주세요.`
+      : `${r.model || '제품'} 행을 읽었습니다. 원본과 대조해 주세요.`;
+
+    /* 상품코드를 안 적었는데 표에서 읽었으면 채워 준다. 채웠다는 걸 말한다. */
+    if (!P.input.code.trim() && /^[-–]/.test(r.code)) {
+      c.state += ` 상품코드 앞자리를 읽지 못했습니다("${r.code}"). 가격표를 보고 직접 적어 주세요.`;
+    } else if (!P.input.code.trim() && r.code) {
+      P.input.code = r.code;
+      q('prodCode').value = r.code;
+      c.state += ` 상품코드 ${r.code} 를 가져왔습니다.`;
+    }
+  }
+  return !r.features.length && !P.input.features.length;
+}
+const NO_FEATURES = ' 인쇄된 특징이 없습니다. 아래 "채팅 AI 로 웹에서 찾기"로 채울 수 있습니다.';
 
 async function readPrice({ pick, series } = {}) {
   const c = P.input.catalog;
@@ -687,60 +769,11 @@ async function readPrice({ pick, series } = {}) {
       brand: P.input.brand, name: P.input.name, code: P.input.code, pick, series,
       signal: reading.signal
     });
-    c.notes = r.notes;
-    c.candidates = r.candidates;
-    if (r.series && r.matched) {
-      /* 시리즈 — 모델명·상품코드가 여럿. 제품명은 "공통 모델명 시리즈", 상품코드 칸은 비운다(표에 모델마다 있다). */
-      const autoCode = P.input.code.trim() && r.variants.rows.some((v) => v.code === P.input.code.trim());
-      c.series = true;
-      c.model = r.model;
-      c.matchedBy = 'series';
-      c.variants = r.variants;
-      c.specs = r.specs.map((x) => ({ ...x, grade: 'draft' }));
-      c.features = r.features;
-      c.state = `${r.model || '시리즈'} — ${r.variants.rows.length}개 모델을 읽었습니다. 모델별 표를 원본과 대조해 주세요.`;
-      if (r.model && r.model !== P.input.name.trim()) {
-        P.input.name = r.model;
-        q('prodName').value = r.model;
-        c.state += ` 제품명을 "${r.model}" 로 바꿨습니다.`;
-      }
-      if (autoCode) {
-        P.input.code = '';
-        q('prodCode').value = '';
-        c.state += ' 시리즈라서 상품코드 칸은 비웠습니다(모델별 표에 있습니다).';
-      }
-      needSearch = !r.features.length && !P.input.features.length && !(c.web || []).length && canAutoSearch();
-      if (!r.features.length && !P.input.features.length && !canAutoSearch()) c.state += ' 인쇄된 특징이 없습니다. 아래 "채팅 AI 로 웹에서 찾기"로 채울 수 있습니다.';
-      return;
-    }
-    if (!r.matched) {
-      c.model = '';
-      c.matchedBy = '';
-      c.state = r.candidates.length
-        ? '입력한 제품명과 꼭 맞는 행이 없습니다. 아래 비슷한 행 중에서 고르거나 제품명을 확인해 주세요.'
-        : '가격표에서 이 제품의 행을 찾지 못했습니다. 제품명과 상품코드를 확인해 주세요.';
-      return;
-    }
-    c.model = r.model;
-    c.matchedBy = r.matchedBy;
-    c.series = false;
-    c.variants = { cols: [], rows: [] };
-    c.specs = r.specs.map((x) => ({ ...x, grade: 'draft' }));
-    c.features = r.features;
-    /* 시리즈 제품: 입력한 이름과 글자가 다른 행을 골랐으면 그 사실을 말한다 */
-    c.state = r.matchedBy === 'similar' && r.model && r.model !== P.input.name.trim()
-      ? `입력한 "${P.input.name.trim()}" 과 가장 비슷한 "${r.model}" 행을 읽었습니다. 맞는지 확인하고 원본과 대조해 주세요.`
-      : `${r.model || '제품'} 행을 읽었습니다. 원본과 대조해 주세요.`;
-
-    /* 상품코드를 안 적었는데 표에서 읽었으면 채워 준다. 채웠다는 걸 말한다. */
-    if (!P.input.code.trim() && r.code) {
-      P.input.code = r.code;
-      q('prodCode').value = r.code;
-      c.state += ` 상품코드 ${r.code} 를 가져왔습니다.`;
-    }
+    const bare = applyExtract(r);
+    c.byChat = false;
     /* 인쇄된 특징이 없으면 웹에서 찾는다 — 사람이 따로 누르지 않아도 */
-    needSearch = !r.features.length && !P.input.features.length && !(c.web || []).length && P.ai?.canSearch;
-    if (!r.features.length && !P.input.features.length && !canAutoSearch()) c.state += ' 인쇄된 특징이 없습니다. 아래 "채팅 AI 로 웹에서 찾기"로 채울 수 있습니다.';
+    needSearch = bare && !(c.web || []).length && canAutoSearch();
+    if (bare && !canAutoSearch() && !(c.web || []).length) c.state += NO_FEATURES;
   } catch (e) {
     c.state = errorCopy(e);
   } finally {
@@ -754,6 +787,36 @@ async function readPrice({ pick, series } = {}) {
     await runSearch();
   }
 }
+
+/* 채팅 AI 로 읽기 — 가격표 읽기와 웹에서 특징 찾기를 한 번에 부탁한다 */
+let asking = {};
+const readAsk = createChatAsk(q('readAsk'), {
+  title: '채팅 AI 로 가격표 읽기',
+  copyText, saveBlob,
+  prompt: () => buildChatExtractPrompt({
+    brand: P.input.brand, name: P.input.name, code: P.input.code, ...asking,
+    web: !P.input.features.length && !(P.input.catalog.web || []).length
+  }),
+  images: () => chatPriceImages(P.input.priceTable.url),
+  imageName: '가격표 이미지',
+  onAnswer: (text) => {
+    const c = P.input.catalog;
+    const { extract, web } = parseChatExtract(text, { codeHint: P.input.code });
+    const bare = applyExtract(extract);
+    c.byChat = true;
+    if (web && web.features.length) applySearch(web);
+    else if (bare && !(c.web || []).length) c.state += NO_FEATURES;
+    paintCatalog();
+    paintInput();
+  },
+  onClose: () => paintReadBtn()
+});
+function askPrice(o = {}) {
+  asking = o;
+  readAsk.open();
+  paintReadBtn();
+}
+q('readChatBtn').addEventListener('click', () => askPrice());
 
 q('readBtn').addEventListener('click', () => {
   if (reading) { reading.abort(); return; }
@@ -816,6 +879,7 @@ q('specVerify').addEventListener('click', () => {
 /* ================= 2 초안 ================= */
 
 let planning = null; /* 기획 중이면 AbortController */
+let planAskOff = false; /* 기획 부탁 창을 사람이 닫았나 */
 
 /* 프롬프트에 들어가는 제품 정보. 아이콘 프롬프트는 키 색과 바탕의 밝기를 쓴다. */
 const product = () => ({
@@ -885,6 +949,56 @@ function setBusy(on, text) {
   if (text) q('busyText').textContent = text;
 }
 
+/* 검증을 거친 기획을 초안으로 */
+function applyPlan(plan, by) {
+  P.draft.sections = buildFromPlan(P.input, plan);
+  P.draft.facts = plan.facts;
+  const ref = P.input.reference;
+  P.draft.plan = { angle: plan.angle, order: plan.order, notes: plan.notes,
+    ref: ref && ref.sections.length ? (ref.from === 'file' ? `이전 작업 "${ref.name || '이름 없음'}"` : '첨부한 레퍼런스') : '' };
+  P.draft.mode = 'ai';
+  P.draft.by = by;
+  P.draft.error = '';
+  P.draft.madeText = textSig();
+  editor.reset();
+}
+
+/* 새 기획으로 바꾸면 사라질 것이 있나 — 초안을 만든 뒤 바뀐 글이나 채운 사진 */
+const textSig = () => P.draft.sections.filter((s) => s.type !== 'spec' && s.type !== 'credit')
+  .map((s) => `${s.type}:${textOf(s.data)}`).join('\n');
+const wouldLose = () => listSlots(P.draft.sections).some((x) => x.filled)
+  || (P.draft.madeText === undefined ? P.draft.sections.some((s) => gradeOf(s) === 'author') : P.draft.madeText !== textSig());
+
+/* 채팅 AI 로 기획 — 사실 번호(F1, F2 …)가 답과 맞아야 하니 부탁한 순간의 사실 목록을 함께 저장해 둔다 */
+let planSwap = false;
+const planAsk = createChatAsk(q('planAsk'), {
+  title: '채팅 AI 로 기획하기 — 규칙 초안을 자연스러운 문장으로 바꿉니다',
+  tip: 'ChatGPT · Claude · Gemini 어느 것이든 됩니다. 회사에서 허용한 것을 쓰세요.',
+  copyText, saveBlob,
+  prompt: () => {
+    const facts = buildFacts(P.input);
+    P.draft.ask = { facts, sig: factsSig() };
+    planSwap = false;
+    return buildChatPlanPrompt({ brand: P.input.brand, name: P.input.name, code: P.input.code }, facts, P.input.reference);
+  },
+  onAnswer: (text) => {
+    const asked = P.draft.ask || { facts: buildFacts(P.input), sig: factsSig() };
+    const who = { brand: P.input.brand, name: P.input.name, code: P.input.code };
+    const plan = parseChatPlan(text, asked.facts, who);
+    if (wouldLose() && !planSwap) {
+      planSwap = true;
+      return '고친 글과 채운 사진이 사라집니다. 그래도 바꾸려면 "가져오기"를 한 번 더 누르세요.';
+    }
+    planSwap = false;
+    applyPlan({ ...plan, facts: asked.facts }, '채팅 AI');
+    P.draft.sig = asked.sig;
+    paintDraft();
+    paintShell();
+  },
+  onClose: () => { planAskOff = true; paintPlan(); }
+});
+q('planChatBtn').addEventListener('click', () => { planAsk.open(); paintPlan(); });
+
 async function makeDraft({ fresh = false } = {}) {
   await aiReady;
   stampCredit();
@@ -899,20 +1013,14 @@ async function makeDraft({ fresh = false } = {}) {
 
   try {
     if (P.ai) {
-      const plan = await planPage(P.ai, P.input, { signal: planning.signal, fresh });
-      P.draft.sections = buildFromPlan(P.input, plan);
-      P.draft.facts = plan.facts;
-      const ref = P.input.reference;
-      P.draft.plan = { angle: plan.angle, order: plan.order, notes: plan.notes,
-        ref: ref && ref.sections.length ? (ref.from === 'file' ? `이전 작업 "${ref.name || '이름 없음'}"` : '첨부한 레퍼런스') : '' };
-      P.draft.mode = 'ai';
-      P.draft.by = P.ai.label;
-      editor.reset();
+      applyPlan(await planPage(P.ai, P.input, { signal: planning.signal, fresh }), P.ai.label);
     } else {
+      planAskOff = false; /* 새 초안이면 기획 부탁 창을 다시 연다 */
       P.draft.sections = buildDraft(P.input, []);
       P.draft.facts = buildFacts(P.input);
       P.draft.plan = null;
       P.draft.mode = 'rules';
+      P.draft.madeText = textSig();
       editor.reset();
     }
     P.draft.sig = factsSig();
@@ -923,6 +1031,7 @@ async function makeDraft({ fresh = false } = {}) {
     P.draft.facts = buildFacts(P.input);
     P.draft.plan = null;
     P.draft.mode = 'rules';
+    P.draft.madeText = textSig();
     P.draft.error = `기획에 실패했습니다 — ${errorCopy(e)}`;
     editor.reset();
     P.draft.sig = factsSig();
@@ -939,9 +1048,8 @@ q('busyStop').addEventListener('click', () => planning && planning.abort());
 /* 다시 기획하면 손으로 고친 문장이 사라진다. 확인창은 아티팩트에서 안 뜨니 두 번 누르게 한다. */
 let replanArmed = null;
 q('replan').addEventListener('click', () => {
-  const edited = P.draft.sections.some((s) => gradeOf(s) === 'author');
-  if (edited && !replanArmed) {
-    q('replan').textContent = '고친 문장이 사라집니다 — 한 번 더 누르면 다시 기획';
+  if (wouldLose() && !replanArmed) {
+    q('replan').textContent = '고친 글과 사진이 사라집니다 — 한 번 더 누르면 다시 기획';
     replanArmed = setTimeout(() => { replanArmed = null; q('replan').textContent = '다시 기획'; }, 5000);
     return;
   }
@@ -956,7 +1064,7 @@ function paintPlan() {
   const mode = d.mode === 'ai'
     ? `${d.by || '모델'} 가 입력한 사실을 재구성해 기획했습니다.`
     : d.mode === 'rules'
-      ? '규칙으로 만든 초안입니다. 입력한 특징에 순위만 매겨 옮긴 것이라 기획이 아닙니다. 모델을 쓸 수 있을 때 다시 기획해 주세요.'
+      ? '규칙으로 만든 초안입니다. 입력한 특징에 순위만 매겨 옮긴 것이라 기획이 아닙니다. 채팅 AI 로 기획하거나, 직접 문장을 고쳐 쓰세요.'
       : '';
   const refLine = d.plan && d.plan.ref ? `\n${d.plan.ref}의 구성(순서 · 배치)을 따랐습니다. 글은 이 제품의 사실로 새로 썼습니다.` : '';
   q('planMode').textContent = (d.error ? `${d.error}\n${mode}` : mode) + refLine;
@@ -975,6 +1083,11 @@ function paintPlan() {
   q('planStale').textContent = stale
     ? '1단계 입력이 기획 뒤에 바뀌었습니다. 다시 기획하면 반영됩니다.' : '';
   q('replan').hidden = !P.ai;
+  /* 바로 기획할 AI 가 없으면 부탁 창을 펼쳐 둔다. 닫으면 단추로 다시 연다. */
+  if (aiKnown && !P.ai && d.mode === 'rules' && !planning && !planAsk.isOpen && !planAskOff) planAsk.open({ copy: false });
+  const pb = q('planChatBtn');
+  pb.hidden = !aiKnown || planAsk.isOpen || !d.sections.length;
+  pb.textContent = d.mode === 'ai' && !P.ai ? '채팅 AI 로 다시 기획' : '채팅 AI 로 기획';
 }
 
 const flagsHtml = (s) => (s.flags || []).map((f) => `<span class="flag">${esc(f)}</span>`).join('');
@@ -1603,6 +1716,8 @@ function restore(snap) {
   P.width = p.width || fresh.width;
   P.handoff = !!p.handoff;
   refShots = [];
+  for (const box of [readAsk, webAsk, refAsk, planAsk]) if (box.isOpen) box.close();
+  planAskOff = false;
   /* 글 칸은 문서에서 다시 채운다 */
   q('brandName').value = P.input.brand || '';
   q('prodName').value = P.input.name || '';

@@ -1,6 +1,8 @@
 /* 정적 호스팅용 한 벌 만들기
  *
- *   node scripts/build-web.js          → dist/
+ *   node scripts/build-web.js            → dist/          아티팩트용
+ *   node scripts/build-web.js --site     → dist/          일반 호스팅용(Cloudflare)
+ *   node scripts/build-web.js --onefile  → dist-onefile/  HTML 한 파일 — 더블클릭으로 열린다
  *
  * 로컬 서버는 저장소 뿌리를 그대로 내려주므로 /src/... 같은 절대 경로를 쓴다.
  * 아티팩트나 깃허브 페이지에 올릴 때는 그 뿌리가 없어서 상대 경로로 바꿔야 한다.
@@ -66,8 +68,8 @@ const rel = (s) => s
 
 write('app.js', rel(read('web/app.js')));
 write('editor.js', rel(read('web/editor.js')));
-/* web/ 의 나머지 모듈(편집기 · 개체 · 변환 · 끌어다 놓기 · 아이콘 나누기) */
-const MODULES = ['editor.js', 'objects.js', 'freeze.js', 'drop.js', 'iconsheet.js', 'store.js', 'rasterize.js'];
+/* web/ 의 나머지 모듈(편집기 · 개체 · 변환 · 끌어다 놓기 · 아이콘 나누기 · 채팅 AI 에 부탁하기) */
+const MODULES = ['editor.js', 'objects.js', 'freeze.js', 'drop.js', 'iconsheet.js', 'store.js', 'rasterize.js', 'chatask.js'];
 for (const f of MODULES.slice(1)) write(f, rel(read(`web/${f}`)));
 
 /* 브라우저 안 저장용 글꼴(scripts/fetch-fonts.mjs 로 받아 둔 것). 없으면 기본 글꼴로 저장된다. */
@@ -86,6 +88,34 @@ for (const f of fs.readdirSync(path.join(ROOT, 'src'))) {
 write('config.js', read('web/config.js').replace(
   'export const CAN_EXPORT = true;',
   'export const CAN_EXPORT = false;'));
+
+/* 5. 한 파일 — 스크립트 · 스타일 · 글꼴을 HTML 하나에 다 넣는다.
+ *    파일을 더블클릭해서 열면(file://) 모듈을 따로 못 읽으므로 하나로 묶어야 한다.
+ *    esbuild 는 wrangler 를 깔 때 함께 들어온다. */
+if (process.argv.includes('--onefile')) {
+  const { build } = await import('esbuild');
+  const js = (await build({
+    entryPoints: [path.join(OUT, 'app.js')], bundle: true, format: 'iife', write: false, charset: 'utf8', target: 'chrome110'
+  })).outputFiles[0].text;
+  const dir = path.join(OUT, 'fonts');
+  const index = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'));
+  const files = Object.fromEntries(index.faces.map((f) => [f.file, fs.readFileSync(path.join(dir, f.file)).toString('base64')]));
+  /* 글 안의 "</script" 가 태그를 닫아 버리지 않게 */
+  const safe = (s) => s.replace(/<\/(script|style)/gi, '<\\/$1');
+  const one = [
+    '<!doctype html>', '<html lang="ko">', '<head>', '<meta charset="utf-8">', `<title>${title}</title>`,
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="robots" content="noindex, nofollow">',
+    `<style>\n${read('web/app.css')}</style>`, '</head>', '<body>', body,
+    `<script>\n${safe(js)}</script>`,
+    `<script type="application/json" id="packed-fonts">${JSON.stringify({ index, files })}</script>`,
+    '</body>', '</html>', ''
+  ].join('\n');
+  const dst = path.join(ROOT, 'dist-onefile');
+  fs.mkdirSync(dst, { recursive: true });
+  fs.writeFileSync(path.join(dst, '상세페이지-생성기.html'), one);
+  console.log(`\n  dist-onefile/상세페이지-생성기.html  ${(Buffer.byteLength(one) / 1048576).toFixed(1)}MB`);
+}
 
 /* 확인 — 절대 경로가 남아 있으면 조용히 깨진다 */
 const left = [];

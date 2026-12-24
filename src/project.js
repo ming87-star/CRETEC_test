@@ -123,6 +123,8 @@ export function stripPrice(rows) {
 
 /* 글 속의 금액: "12,000원" "₩ 9,900" "판매가 25000" */
 const PRICE_TEXT = /(\d[\d,]*\s*(원|₩)(?![가-힣])|₩\s*\d|(판매가|소비자가|정가|표준가격|가격)\s*[:：]?\s*\d)/;
+export const priceTextOf = (t) => (PRICE_TEXT.exec(String(t || ''))?.[0] || '').trim();
+export const hasPriceText = (t) => !!priceTextOf(t);
 const SKIP_KEYS = new Set(['url', 'image', 'icon', 'oursImage', 'theirsImage', 'extra', 'styles', 'cut', 'type',
   'path', 'layout', 'scene', 'shot', 'label_']);
 function visibleTexts(s) {

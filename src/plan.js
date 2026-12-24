@@ -10,7 +10,7 @@
  * 모자라다 — 부탁은 검증이 아니다.
  */
 
-import { stripPrice, isPriceRow } from './project.js';
+import { stripPrice, isPriceRow, hasPriceText, priceTextOf } from './project.js';
 
 /* ------------------------------------------------------------------
    사실 목록
@@ -120,14 +120,22 @@ ${series ? '' : '- 모델명이 정확히 같은 제품만. 뒤 글자가 다른
 아무것도 못 찾으면 {"found": false, "features": [], "specs": [], "notes": ["이유"]}`;
 }
 
-const URL_RE = /^https?:\/\/[^\s"'<>]+$/i;
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
-const urlsOf = (v) => (Array.isArray(v) ? v : typeof v === 'string' ? [v] : [])
-  .map((x) => str(isObj(x) ? (x.uri || x.url) : x)).filter((u) => URL_RE.test(u))
+/* 채팅 AI 는 주소를 "[이름](https://…)" 꼴로 꾸미거나 자기 꼬리표(utm_source)를 붙이기도 한다. 주소만 꺼낸다. */
+const cleanUrl = (v) => {
+  const m = /https?:\/\/[^\s"'<>()[\]]+/i.exec(str(v));
+  if (!m) return '';
+  try {
+    const u = new URL(m[0]);
+    [...u.searchParams.keys()].filter((k) => k.startsWith('utm_')).forEach((k) => u.searchParams.delete(k));
+    return u.hostname.includes('.') ? u.href : '';
+  } catch { return ''; }
+};
+const urlsOf = (v) => [...new Set((Array.isArray(v) ? v : typeof v === 'string' ? [v] : [])
+  .map((x) => cleanUrl(isObj(x) ? (x.uri || x.url) : x)).filter(Boolean))]
   .map((uri) => ({ title: hostOf(uri), uri }));
 
-export function parseManualSearch(text) {
-  const raw = parseJsonLoose(text);
+export function readSearchAnswer(raw) {
   if (!isObj(raw)) throw new Error('답에서 JSON 을 찾지 못했습니다');
   const found = raw.found !== false;
   const all = (Array.isArray(raw.features) ? raw.features : []).map((f) => ({
@@ -372,7 +380,7 @@ export function parseExtract(raw, { codeHint = '' } = {}) {
       candidates: [...new Set((Array.isArray(raw.candidates) ? raw.candidates : []).map(str).filter(Boolean))].slice(0, 8),
       variants: ok ? variants : { cols: [], rows: [] },
       specs: ok ? commonSpecs : [],
-      features: ok ? (Array.isArray(raw.features) ? raw.features : []).map(cleanFeature).filter(Boolean) : [],
+      features: ok ? (Array.isArray(raw.features) ? raw.features : []).map(cleanFeature).filter((f) => f && !hasPriceText(f)) : [],
       notes: (Array.isArray(raw.notes) ? raw.notes : []).map(str).filter(Boolean)
     };
   }
@@ -383,7 +391,7 @@ export function parseExtract(raw, { codeHint = '' } = {}) {
       .filter((r) => r.label && r.value)
   );
   const features = (Array.isArray(raw.features) ? raw.features : [])
-    .map(cleanFeature).filter(Boolean);
+    .map(cleanFeature).filter((f) => f && !hasPriceText(f));
   const notes = (Array.isArray(raw.notes) ? raw.notes : []).map(str).filter(Boolean);
 
   const model = str(raw.model);
@@ -574,7 +582,9 @@ export function unsupportedClaims(section, facts, product = {}) {
 
 /* 섹션 하나의 경고를 한 번에 낸다. 화면에서 글을 고칠 때도 이걸로 다시 본다. */
 export function flagsFor(section, facts, product = {}) {
+  const price = priceTextOf(sectionText(section));
   return [
+    ...(price ? [`가격은 넣을 수 없습니다 "${price}"`] : []),
     ...unsupportedNumbers(section, facts, product).map((n) => `근거에 없는 숫자 ${n}`),
     ...unsupportedClaims(section, facts, product).map((w) => `근거에 없는 표현 "${w}"`)
   ];
@@ -687,15 +697,46 @@ function normalizeText(type, d) {
   }
 }
 
-/* 모델 답에서 JSON 을 꺼낸다. 코드 펜스나 앞뒤 한 문장은 봐 준다. */
+/* 채팅창을 거친 답에는 JSON 이 아닌 것이 섞인다 — 인용 표시, 줄 끝 쉼표, 주석, 문자열 안의 진짜 줄바꿈.
+ * 글자를 하나씩 보며 문자열 안과 밖을 가려 고친다. 문자열 안의 말은 건드리지 않는다. */
+function mendJson(src) {
+  let out = '';
+  let inStr = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (inStr) {
+      if (c === '\\') { out += c + (src[i + 1] ?? ''); i++; continue; }
+      if (c === '\n') { out += '\\n'; continue; }
+      if (c === '\r') continue;
+      if (c === '\t') { out += ' '; continue; }
+      if (c === '"') inStr = false;
+      out += c;
+      continue;
+    }
+    if (c === '"') { inStr = true; out += c; continue; }
+    if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? src.length : e + 1; continue; }
+    if (c === ',' && /^[\s,]*(?:\/\/[^\n]*\n\s*)*[}\]]/.test(src.slice(i + 1))) continue;
+    out += c === '\u00a0' ? ' ' : c;
+  }
+  return out;
+}
+
+/* 답에서 JSON 을 꺼낸다. 코드 펜스나 앞뒤 한 문장은 봐 준다. */
 export function parseJsonLoose(text) {
-  const t = String(text || '').trim();
-  try { return JSON.parse(t); } catch { /* 아래로 */ }
-  const fence = /```(?:json)?\s*([\s\S]*?)```/.exec(t);
-  if (fence) { try { return JSON.parse(fence[1]); } catch { /* 아래로 */ } }
+  const t = String(text || '').trim()
+    .replace(/:?contentReference\[[^\]]*\](?:\{[^}]*\})?/g, '')   /* 채팅 AI 가 남기는 인용 표시 */
+    .replace(/【\d+[†:][^】]*】/g, '');
+  const tries = [t];
+  const fence = /```[a-zA-Z]*\s*([\s\S]*?)```/.exec(t);
+  if (fence) tries.push(fence[1].trim());
   const a = t.search(/[{[]/);
   const b = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']'));
-  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch { /* 아래로 */ } }
+  if (a >= 0 && b > a) tries.push(t.slice(a, b + 1));
+  for (const x of tries) { try { return JSON.parse(x); } catch { /* 다음 */ } }
+  for (const x of tries.slice(1)) { try { return JSON.parse(mendJson(x)); } catch { /* 다음 */ } }
+  /* 따옴표가 통째로 둥근 따옴표로 바뀐 답 */
+  if (!t.includes('"') && /[“”]/.test(t)) return parseJsonLoose(t.replace(/[“”]/g, '"'));
   throw new Error('응답에서 JSON 을 찾지 못했습니다');
 }
 

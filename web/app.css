@@ -224,6 +224,7 @@ textarea.txt.area{display:block;width:100%;resize:vertical;min-height:120px;line
 
 /* ---------- 가격표에서 읽은 것 ---------- */
 .readbar{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.readbar .btn{flex:0 0 auto}
 .read-state{font-size:11.5px;color:var(--ink-2);line-height:1.5;min-width:0}
 .rows{display:flex;flex-direction:column;gap:6px}
 .srow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -266,11 +267,27 @@ h3.sub{font-size:11.5px;color:var(--ink-2);font-weight:600;margin:16px 0 8px}
 .vtable td input:focus{outline:1px solid var(--ink);background:#fff}
 .vtable td.del{width:24px;text-align:center}
 .vtable tr:last-child td{border-bottom:0}
-/* 채팅 AI 로 검색 부탁 */
-.manual-search{margin-top:8px;padding:10px 12px;border:1px dashed var(--line);border-radius:8px;background:#FBFAF7;font-size:12px}
-.manual-search[hidden]{display:none}
-.manual-search ol{margin:0 0 8px;padding-left:18px;line-height:1.6;color:var(--ink-2)}
-.manual-search textarea{width:100%;box-sizing:border-box;font:11.5px/1.4 var(--mono)}
+/* 채팅 AI 에 부탁하는 창 — ① 문구 복사 ② 이미지 복사 ③ 답 붙여넣기 */
+.chatask{margin:4px 0 12px;padding:12px 14px;border:1.5px solid var(--accent);border-radius:10px;background:#F6F9FC;font-size:12px}
+.ca-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.ca-head b{font-size:13px}
+.ca-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px}
+.ca-steps li{display:flex;gap:9px;align-items:flex-start}
+.ca-steps li > i{flex:0 0 20px;height:20px;margin-top:2px;border-radius:50%;background:var(--accent);color:#fff;
+  font:600 11px/20px var(--mono);text-align:center;font-style:normal}
+.ca-steps li.done > i{background:var(--ok)}
+.ca-steps li > div{flex:1 1 auto;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px 9px;color:var(--ink-2)}
+.ca-steps textarea{flex:1 0 100%;box-sizing:border-box;font:11.5px/1.45 var(--mono);resize:vertical;min-height:56px}
+.ca-steps .rowbtns{margin:0}
+.ca-steps .btn.ok{color:var(--ok);border-color:var(--ok)}
+.ca-steps .btn:not(.ok){white-space:nowrap}
+/* 지금 할 일 — 아직 안 끝난 첫 단계의 단추만 진하게 */
+.ca-steps li:not(.done):not([hidden]):not(.ca-steps li:not(.done):not([hidden]) ~ li) .btn:not(.ok){background:var(--accent);border-color:var(--accent);color:#fff}
+.ca-imgs{display:flex;flex-wrap:wrap;gap:6px}
+.ca-msg{margin:9px 0 0;font-size:12px;line-height:1.55;color:var(--accent)}
+.ca-msg:empty{display:none}
+.ca-msg.bad{color:var(--alert)}
+.ca-tip{margin:7px 0 0;font-size:11px;color:var(--muted)}
 .cands button.series{border-style:dashed}
 /* 웹에서 찾은 특징 — 출처 링크가 딸린다 */
 .srcs{flex:0 0 100%;display:flex;flex-wrap:wrap;gap:4px 8px;padding-left:4px;font-size:10.5px;line-height:1.4}

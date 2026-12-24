@@ -257,3 +257,69 @@ export async function readReference(t, { images, signal, onProgress } = {}) {
   }
   return parseReference(raws);
 }
+
+/* ---------------- 채팅 AI 에 붙여 넣을 이미지 ----------------
+ * 클립보드에는 PNG 만 들어간다. 채팅 AI 는 큰 이미지를 스스로 줄여서 보므로, 줄어들기 전에
+ * 글자가 읽힐 크기로 나눠 준다. 너무 여러 장이면 복사가 번거로워서 두 장까지만 나눈다. */
+const pngOf = (cv) => new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('이미지를 만들지 못했습니다'))), 'image/png'));
+
+export async function chatPriceImages(dataUrl) {
+  const im = await loadImg(dataUrl);
+  const w = im.naturalWidth;
+  const h = im.naturalHeight;
+  const halves = w * h > 2e6 && h > w * 0.7;
+  const lap = halves ? Math.round(h * 0.04) : 0;
+  const cuts = halves ? [[0, Math.round(h / 2) + lap], [Math.round(h / 2) - lap, h]] : [[0, h]];
+  const out = [];
+  for (const [y0, y1] of cuts) {
+    const k = Math.min(1, 2400 / Math.max(w, y1 - y0));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(w * k);
+    cv.height = Math.round((y1 - y0) * k);
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(im, 0, y0, w, y1 - y0, 0, 0, cv.width, cv.height);
+    out.push(await pngOf(cv));
+  }
+  return out;
+}
+
+/* 레퍼런스 모음판 — 세로로 수만 px 인 캡처는 채팅 AI 가 실처럼 가늘게 줄여 버린다.
+ * 띠로 잘라 왼쪽에서 오른쪽으로 늘어놓은 판으로 만들면 한 장으로도 구성이 보인다. */
+const SHEET = { colW: 380, colH: 1500, gap: 14, head: 26, cols: 6, max: 4 };
+
+export async function referenceSheets(images) {
+  const cols = [];
+  for (const url of images) {
+    const im = await loadImg(url);
+    const k = SHEET.colW / im.naturalWidth;
+    const H = Math.round(im.naturalHeight * k);
+    for (let y = 0; y < H; y += SHEET.colH) {
+      const h = Math.min(SHEET.colH, H - y);
+      if (h < 30 && y > 0) break;
+      cols.push({ im, k, y, h });
+    }
+  }
+  const out = [];
+  for (let i = 0; i < cols.length && out.length < SHEET.max; i += SHEET.cols) {
+    const part = cols.slice(i, i + SHEET.cols);
+    const cv = document.createElement('canvas');
+    cv.width = SHEET.gap + part.length * (SHEET.colW + SHEET.gap);
+    cv.height = SHEET.head + Math.max(...part.map((c) => c.h)) + SHEET.gap;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#5b6470';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.font = '600 16px sans-serif';
+    ctx.textAlign = 'center';
+    part.forEach((c, j) => {
+      const x = SHEET.gap + j * (SHEET.colW + SHEET.gap);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(String(i + j + 1), x + SHEET.colW / 2, 19);
+      ctx.fillRect(x, SHEET.head, SHEET.colW, c.h);
+      ctx.drawImage(c.im, 0, c.y / c.k, c.im.naturalWidth, c.h / c.k, x, SHEET.head, SHEET.colW, c.h);
+    });
+    out.push(await pngOf(cv));
+  }
+  return out;
+}

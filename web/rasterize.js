@@ -19,8 +19,19 @@ const FONT_DIR = '/web/fonts/';
 let fontIndex = null;      /* { faces: [{ family, weight, file }] } 또는 { faces: [] } */
 const fontCache = new Map(); /* file → data URL */
 
+/* 한 파일 판(build-web.js --onefile)은 글꼴이 문서 끝에 JSON 으로 들어 있다 — { index, files: { 파일이름: base64 } } */
+let packed;
+function packedFonts() {
+  if (packed === undefined) {
+    const el = document.getElementById('packed-fonts');
+    try { packed = el ? JSON.parse(el.textContent) : null; } catch { packed = null; }
+  }
+  return packed;
+}
+
 async function loadIndex() {
   if (fontIndex) return fontIndex;
+  if (packedFonts()) { fontIndex = packedFonts().index; return fontIndex; }
   try {
     const r = await fetch(`${FONT_DIR}index.json`);
     fontIndex = r.ok ? await r.json() : { faces: [] };
@@ -39,6 +50,11 @@ const toDataUrl = (blob) => new Promise((res, rej) => {
 
 async function fontData(file) {
   if (fontCache.has(file)) return fontCache.get(file);
+  if (packedFonts()?.files[file]) {
+    const url = `data:font/woff2;base64,${packedFonts().files[file]}`;
+    fontCache.set(file, url);
+    return url;
+  }
   const r = await fetch(FONT_DIR + file);
   if (!r.ok) throw new Error(`글꼴 파일이 없습니다: ${file}`);
   const url = await toDataUrl(await r.blob());

@@ -31,14 +31,16 @@
 - **사용 · 조립 방법(howto)** 섹션은 2단계에서 항상 "자사 매뉴얼과 대조" 표시가 붙는다.
 - **아이콘 시트 붙여넣기**: 3개는 한 줄, 4개 이하는 그 수만큼, 5개 이상은 3열(6개=3×2, 9개=3×3)로 생성하게 하고, 붙여 넣으면 자동으로 나눈다(`web/iconsheet.js`).
 
-## 어디서 돌아가는가 (세 군데)
+## 어디서 돌아가는가
 
 | | 쓰는 사람 | AI | 비고 |
 |---|---|---|---|
 | **Claude 아티팩트** | 작성자(기획까지) | 보는 사람의 Claude (`window.claude.use('sample')`) | 웹 검색 없음 → "검색 부탁 문구 복사 → 채팅 AI 답 붙여넣기"로 대신 |
 | **로컬 서버** `npm start` (127.0.0.1:4173) | 작성자 PC (Windows, `C:\상세페이지`) | Gemini (`.env.local` 의 `GEMINI_API_KEY`) | 웹 검색 · 헤드리스 캡처 저장 가능 |
-| **공용 주소** https://detailpage.cretec.workers.dev | 편집 · 저장만 하는 동료 | 없음 | Cloudflare Workers 정적 호스팅. GitHub 아이디가 안 보이게 하려고 만든 주소 |
+| **공용 주소** https://detailpage.cretec.workers.dev | 동료 누구나(로그인 없음) | 채팅 AI 에 복사 · 붙여넣기 | Cloudflare Workers 정적 호스팅. GitHub 아이디가 안 보이게 하려고 만든 주소 |
+| **HTML 한 파일** `dist-onefile/` | 파일을 받은 사람 | 채팅 AI 에 복사 · 붙여넣기 | 더블클릭으로 열린다. `node scripts/build-web.js --onefile` (약 15MB) |
 
+- **채팅 AI 로 하기**(복사 · 붙여넣기)는 AI 가 없는 화면의 주된 길이고, AI 가 있는 화면에도 보조 단추로 있다. 문구와 답 읽기는 `src/chat.js`, 창은 `web/chatask.js`.
 - 아티팩트 · 공용 주소에서는 4단계 저장이 브라우저 안에서 그림을 그려 ZIP 으로 내려받는다(`web/rasterize.js`).
 - 작업은 브라우저 IndexedDB 에 자동 저장되고 **주소(출처)마다 따로**다. 다른 주소로 옮길 때는 `작업 ▾ → 파일로 저장(.json)` → 새 주소에서 `파일 불러오기`.
 - `작업 ▾ → 편집·저장 전용으로 내보내기`: 받는 사람은 1 · 2단계가 잠기고 3단계부터 연다(`project.handoff`).
@@ -48,7 +50,7 @@
 
 - 작업 브랜치: **`claude/tool-product-detail-page-traswv`**. Cloudflare 가 이 브랜치에 push 될 때 공용 주소로 자동 배포했다(다른 브랜치로 옮기면 Cloudflare 대시보드 → Workers → detailpage → 설정 → 빌드의 브랜치도 바꿔야 한다).
 - Cloudflare 빌드 명령 `node scripts/build-web.js --site`, 배포 `npx wrangler deploy` (`wrangler.jsonc`). `wrangler` 는 devDependency 이고 package-lock 에 있어야 `npm ci` 가 통과한다.
-- **아티팩트 게시**: `npm install --ignore-scripts` → `node scripts/build-web.js` (인자 없음 = 아티팩트용) → `dist/index.html` 을 게시하고 `dist/` 의 나머지(app.js · app.css · editor.js · objects.js · freeze.js · store.js · rasterize.js · iconsheet.js · drop.js · config.js · `src/*.js` · `fonts/*`)를 같은 경로로 함께 올린다.
+- **아티팩트 게시**: `npm install --ignore-scripts` → `node scripts/build-web.js` (인자 없음 = 아티팩트용) → `dist/index.html` 을 게시하고 `dist/` 의 나머지(app.js · app.css · editor.js · objects.js · freeze.js · store.js · rasterize.js · iconsheet.js · drop.js · chatask.js · config.js · `src/*.js` · `fonts/*`)를 같은 경로로 함께 올린다.
   - 필요한 기능(capabilities): `sample` (`{"images": true}`) 와 `downloads`.
   - 아티팩트는 다른 호스트로 요청을 못 보낸다(CSP). `fetch(data:)` 도 막혀서 `dataUrlToBlob` 으로 직접 푼다.
   - 회사 계정에서 새로 게시하면 주소가 새로 생긴다. 동료에게 새 링크를 공유한다.
@@ -58,13 +60,14 @@
 
 - `src/project.js` 문서 모양(`newProject`) · 가격 차단 · 초안 가능 여부
 - `src/plan.js` 모든 프롬프트와 답 검증 — 가격표 읽기(`buildExtractPrompt`/`parseExtract`, 시리즈 · 코드 앞자리), 웹 특징(`buildSearchPrompt`, 수동 `buildManualSearchPrompt`), 기획(`buildPlanPrompt`/`parsePlan`, `PLAN_TYPES`), 레퍼런스(`buildReferencePrompt`/`parseReference`/`blueprintFromProject`)
-- `src/ai.js` 전송(아티팩트 sample / 서버 Gemini), 큰 이미지를 띠로 자르기
+- `src/chat.js` 채팅 AI 에 부탁하는 문구와 붙여 넣은 답 검사(엉뚱한 답 · 끊긴 답 알려 주기)
+- `src/ai.js` 전송(아티팩트 sample / 서버 Gemini), 큰 이미지를 띠로 자르기, 채팅용 가격표 이미지 · 레퍼런스 모음판
 - `src/draft.js` 기획 결과 → 섹션(사진 자리 `SLOT`, 배치 리듬 `applyRhythm`, 레퍼런스 배치 `applyBlueprint`)
 - `src/render.js` 섹션 판형 HTML/CSS, `LAYOUTS`, 기획 표시(`creditParts`)
 - `src/sections.js` 섹션 종류 목록 · 근거 등급 · `src/presets.js` 스타일 4종 · `src/prompt.js` 사진 · 아이콘 프롬프트
-- `web/app.js` 1 · 2 · 4단계 화면, `web/editor.js` + `web/objects.js` 3단계 편집기(PowerPoint 처럼), `web/freeze.js` 판형 → 낱개 개체, `web/store.js` 저장 · 불러오기, `web/rasterize.js` 브라우저 저장
+- `web/app.js` 1 · 2 · 4단계 화면, `web/editor.js` + `web/objects.js` 3단계 편집기(PowerPoint 처럼), `web/freeze.js` 판형 → 낱개 개체, `web/store.js` 저장 · 불러오기, `web/rasterize.js` 브라우저 저장, `web/chatask.js` 채팅 AI 부탁 창
 - `server.js` + `server/gemini.js` 로컬 서버, `scripts/export.js` 헤드리스 캡처
-- `docs/프롬프트-템플릿.md` 프롬프트 설계 기록, `docs/상세페이지-생성기-한장요약.pptx` 사업계획서용 한 장 요약
+- `docs/기획서.md` 전체 설계(회사 계정에서 그대로 다시 만들 때의 기준), `docs/프롬프트-템플릿.md` 프롬프트 설계 기록, `docs/상세페이지-생성기-한장요약.pptx` 사업계획서용 한 장 요약
 
 ## 확인하는 법
 
@@ -77,4 +80,4 @@
 ## 남은 일
 
 - **보류: 사용 현황 대시보드** — 누가 몇 건 만들었는지, 제작 중인 사람 수 같은 보고용 지표. 개인 요금제에선 동료 기록을 한곳에 모을 수 없어 멈췄다. 회사 계정이 Team/Enterprise 면 아티팩트 공유 저장소로 다시 검토(이름 표시 OK, "기록됩니다" 안내 문구는 넣지 않기로 함).
-- **작업자가 실데이터로 확인할 것**: 웹에서 특징 찾기, 시리즈 · 상품코드 앞자리 복원, 레퍼런스 캡처 "구성 읽기"(섹션을 잘못 나누는지).
+- **작업자가 실데이터로 확인할 것**: 웹에서 특징 찾기, 시리즈 · 상품코드 앞자리 복원, 레퍼런스 캡처 "구성 읽기"(섹션을 잘못 나누는지), 채팅 AI 복사 · 붙여넣기를 실제 채팅 AI 로 한 바퀴.
