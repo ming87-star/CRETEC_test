@@ -99,7 +99,7 @@ button,select,input,textarea{font:inherit;color:inherit}
 
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;max-width:1180px;margin:0 auto;align-items:start}
 .col{display:flex;flex-direction:column;gap:14px;min-width:0}
-.col.narrow{max-width:320px}
+.cols:has(> .col.narrow){grid-template-columns:320px minmax(0,1fr)}
 
 .fieldset{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px}
 .fieldset h2{
@@ -495,8 +495,7 @@ label.btn{display:inline-block;cursor:pointer}
   .steps{order:3;width:100%;margin:0;justify-content:space-between;overflow-x:auto}
   .steps li{padding:4px 8px}
   .bar-right{margin-left:auto}
-  .cols{grid-template-columns:1fr}
-  .col.narrow{max-width:none}
+  .cols,.cols:has(> .col.narrow){grid-template-columns:1fr}
   .step.wide{height:auto;min-height:70vh}
   .workbench{grid-template-columns:1fr;grid-template-rows:auto auto}
   .canvas .scroll{max-height:70vh}
@@ -583,3 +582,4 @@ label.btn{display:inline-block;cursor:pointer}
 .ref-list li .ref-btns button:disabled{opacity:.3;cursor:default}
 .ref-list li .ref-steps{margin-top:4px;width:100%}
 .ref-list li.howto{background:#fbf7ee}
+.ref-pane .readbar{margin:10px 0}
